@@ -73,8 +73,16 @@ jobs:
         run: |
           mkdir -p src-tauri/binaries
           cd src-tauri/binaries
-          curl --retry 6 --retry-delay 4 --retry-all-errors -fsSL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -o "yt-dlp-${TARGET}.exe"
+          # yt-dlp: one release, pinned by its SHA-256 (to move to a newer one, change both lines).
+          YTDLP_VERSION=2026.11.23
+          YTDLP_SHA256=622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c
+          curl --retry 6 --retry-delay 4 --retry-all-errors -fsSL "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp.exe" -o "yt-dlp-${TARGET}.exe"
+          echo "${YTDLP_SHA256}  yt-dlp-${TARGET}.exe" | sha256sum -c -
+          # FFmpeg: BtbN's current build, checked against the checksum list published with it.
           curl --retry 6 --retry-delay 4 --retry-all-errors -fsSL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -o ffmpeg.zip
+          curl --retry 6 --retry-delay 4 --retry-all-errors -fsSL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256" -o ffmpeg.sha256
+          grep ' ffmpeg-master-latest-win64-gpl\.zip$' ffmpeg.sha256 | sed 's/ffmpeg-master-latest-win64-gpl\.zip$/ffmpeg.zip/' | sha256sum -c -
+          rm ffmpeg.sha256
           unzip -q -j ffmpeg.zip "*/bin/ffmpeg.exe" "*/bin/ffprobe.exe"
           rm ffmpeg.zip
           mv ffmpeg.exe "ffmpeg-${TARGET}.exe"
@@ -97,6 +105,56 @@ jobs:
           echo "sha256=$(sha256sum harbor-windows-setup.exe | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "version=$(node -p "require('./src-tauri/tauri.conf.json').version")" >> "$GITHUB_OUTPUT"
           echo "path=$EXE" >> "$GITHUB_OUTPUT"
+
+      # Before an update or uninstall the installer stops Harbor's own helpers (here mpv.exe) still
+      # running from the install folder, and nothing else: checked with a real install, update and
+      # uninstall, with a second mpv.exe running from another folder that must be left alone.
+      - name: Check install, update and uninstall
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Resolve-Path harbor-windows-setup.exe).Path
+          function Run-Setup($file, $arguments) {
+            $p = Start-Process -FilePath $file -ArgumentList $arguments -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "$file $arguments exited with $($p.ExitCode)" }
+          }
+          function Start-Mpv($exe) {
+            Start-Process -FilePath $exe -ArgumentList '--idle=yes','--no-config','--force-window=no','--really-quiet' -PassThru -WindowStyle Hidden
+          }
+
+          Run-Setup $setup '/S'
+          # The install folder, from the app's entry in Windows' installed-apps list.
+          $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
+            Get-ItemProperty | Where-Object { $_.DisplayName -eq 'Harbor App' } | Select-Object -First 1
+          if (-not $entry -or -not $entry.InstallLocation) { throw "Harbor App is not in the installed-apps list" }
+          $dir = $entry.InstallLocation.Trim('"').TrimEnd('\')
+          Write-Host "installed in $dir"
+          if (-not (Test-Path "$dir\mpv.exe")) { throw "mpv.exe is not in $dir after installing" }
+          $other = Join-Path $env:RUNNER_TEMP 'elsewhere'
+          New-Item -ItemType Directory -Force $other | Out-Null
+          Copy-Item "$dir\mpv.exe" "$other\mpv.exe"
+
+          $own = Start-Mpv "$dir\mpv.exe"
+          $foreign = Start-Mpv "$other\mpv.exe"
+          Start-Sleep -Seconds 3
+          if ($own.HasExited -or $foreign.HasExited) { throw "mpv.exe did not stay running for the check" }
+          Run-Setup $setup '/S'
+          Start-Sleep -Seconds 1
+          if (-not $own.HasExited) { throw "updating left Harbor's own mpv.exe running" }
+          if ($foreign.HasExited) { throw "updating stopped an mpv.exe outside the install folder" }
+          Write-Host "update: Harbor's mpv.exe stopped, the other one left running"
+
+          $own = Start-Mpv "$dir\mpv.exe"
+          Start-Sleep -Seconds 3
+          if ($own.HasExited) { throw "mpv.exe did not stay running for the check" }
+          Run-Setup "$dir\uninstall.exe" @('/S', "_?=$dir")
+          Start-Sleep -Seconds 1
+          if (-not $own.HasExited) { throw "uninstalling left Harbor's own mpv.exe running" }
+          if ($foreign.HasExited) { throw "uninstalling stopped an mpv.exe outside the install folder" }
+          if (Test-Path "$dir\mpv.exe") { throw "uninstalling left mpv.exe behind" }
+          Write-Host "uninstall: Harbor's mpv.exe stopped and removed, the other one left running"
+          Stop-Process -Id $foreign.Id -Force -ErrorAction SilentlyContinue
 
       - name: Publish release
         uses: softprops/action-gh-release@v2

@@ -1,33 +1,59 @@
+!include LogicLib.nsh
+
 ; Stops Harbor's own helper programs that are still running from the install folder, so their
 ; files can be replaced (update) or removed (uninstall). The installer closes the app itself,
 ; but on Windows its children live on when it is closed that way: the mpv.exe that makes the
 ; seek-bar thumbnails, a recording's mpv.exe, a download's ffmpeg or yt-dlp. A running one
 ; locks its .exe ("Error opening file for writing: ...\mpv.exe").
 ; Only copies inside this install folder are stopped: an mpv or ffmpeg the user has elsewhere
-; is left alone. The folder reaches PowerShell through an environment variable, so a quote or
-; any other character in the path can't break the command.
-; Each process's path comes from Windows' own process list (Win32_Process), not Get-Process:
-; the installer is a 32-bit program, so the PowerShell it starts is the 32-bit one, which can't
-; read a 64-bit process's path through Get-Process (it comes back empty, and nothing was
-; stopped). Taskkill then stops each one by its number, with its child processes.
+; is left alone. This is done with Windows' own process list from inside the installer
+; (Toolhelp snapshot, then each match's full path), not by starting PowerShell or another
+; command line: an installer that runs PowerShell with its script policy switched off is what
+; antivirus heuristics look for. QueryFullProcessImageNameW reads a 64-bit process's path from
+; this 32-bit installer too.
 !macro HARBOR_STOP_HELPERS
-  System::Call 'Kernel32::SetEnvironmentVariable(t "HARBOR_INSTDIR", t "$INSTDIR\")'
-  nsExec::Exec `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d = $$env:HARBOR_INSTDIR; $$names = @('mpv.exe','ffmpeg.exe','ffprobe.exe','yt-dlp.exe'); Get-CimInstance -ClassName Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$names -contains $$_.Name -and $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$d, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { taskkill.exe /F /T /PID $$_.ProcessId | Out-Null }"`
-  Pop $0
+  System::Store "s"
+  StrCpy $R9 "$INSTDIR\"
+  StrLen $R8 $R9
+  ; TH32CS_SNAPPROCESS
+  System::Call 'kernel32::CreateToolhelp32Snapshot(i 2, i 0) p .r0'
+  ${If} $0 <> -1
+  ${AndIf} $0 <> 0
+    ; PROCESSENTRY32W, its size filled in by &l4
+    System::Call '*(&l4, i, i, p, i, i, i, i, i, &w260) p .r1'
+    System::Call 'kernel32::Process32FirstW(p r0, p r1) i .r2'
+    ${While} $2 <> 0
+      System::Call '*$1(i, i, i .r3, p, i, i, i, i, i, &w260 .r4)'
+      ${If} $4 == "mpv.exe"
+      ${OrIf} $4 == "ffmpeg.exe"
+      ${OrIf} $4 == "ffprobe.exe"
+      ${OrIf} $4 == "yt-dlp.exe"
+        ; SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE
+        System::Call 'kernel32::OpenProcess(i 0x00101001, i 0, i r3) p .r5'
+        ${If} $5 <> 0
+          System::Call 'kernel32::QueryFullProcessImageNameW(p r5, i 0, w .r6, *i ${NSIS_MAX_STRLEN}) i .r7'
+          StrCpy $8 $6 $R8
+          ${If} $7 <> 0
+          ${AndIf} $8 == $R9
+            System::Call 'kernel32::TerminateProcess(p r5, i 1)'
+            ; Until it has exited and its .exe is free (at most 5 s).
+            System::Call 'kernel32::WaitForSingleObject(p r5, i 5000)'
+          ${EndIf}
+          System::Call 'kernel32::CloseHandle(p r5)'
+        ${EndIf}
+      ${EndIf}
+      System::Call 'kernel32::Process32NextW(p r0, p r1) i .r2'
+    ${EndWhile}
+    System::Free $1
+    System::Call 'kernel32::CloseHandle(p r0)'
+  ${EndIf}
+  System::Store "l"
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
-  ; Harbor: stop the stremio-server sidecar so its .exe isn't locked when we overwrite it during an update.
-  ; Wildcard matches both stremio-server.exe and the triple-suffixed stremio-server-<triple>.exe; /T kills children.
-  nsExec::Exec 'taskkill /F /T /FI "IMAGENAME eq stremio-server*"'
-  Pop $0
-  nsExec::Exec 'taskkill /F /T /IM stremio-server.exe'
-  Pop $0
   !insertmacro HARBOR_STOP_HELPERS
-  Sleep 1000
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro HARBOR_STOP_HELPERS
-  Sleep 500
 !macroend

@@ -84,20 +84,9 @@ pub fn cast_server_restart(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn kill_orphan_sidecars() {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("taskkill")
-            .args(["/F", "/T", "/FI", "IMAGENAME eq stremio-server*"])
-            .creation_flags(0x0800_0000)
-            .output();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = std::process::Command::new("pkill").args(["-f", "stremio-server"]).output();
-    }
-}
+// The stremio-server sidecar is no longer shipped, so there is nothing of Harbor's to stop.
+// (This used to stop every process named stremio-server* on the computer, Stremio's own included.)
+fn kill_orphan_sidecars() {}
 
 pub fn ensure_started_on_setup(_app: &AppHandle) {
     kill_orphan_sidecars();
