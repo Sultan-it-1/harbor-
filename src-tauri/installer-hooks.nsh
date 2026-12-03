@@ -1,10 +1,12 @@
 !include LogicLib.nsh
 
 ; Stops Harbor's own helper programs that are still running from the install folder, so their
-; files can be replaced (update) or removed (uninstall). The installer closes the app itself,
-; but on Windows its children live on when it is closed that way: the mpv.exe that makes the
-; seek-bar thumbnails, a recording's mpv.exe, a download's ffmpeg or yt-dlp. A running one
-; locks its .exe ("Error opening file for writing: ...\mpv.exe").
+; files can be replaced (update) or removed (uninstall). The app is closed first (the same check
+; the installer runs right after this hook, so it then finds nothing to close): closed that way,
+; on Windows its children live on — the mpv.exe that makes the seek-bar thumbnails, a
+; recording's mpv.exe, a download's ffmpeg or yt-dlp — and a running one locks its .exe
+; ("Error opening file for writing: ...\mpv.exe"). Stopping them while the app still ran would
+; let it start a new one (a trailer's yt-dlp) before it is closed.
 ; Only copies inside this install folder are stopped: an mpv or ffmpeg the user has elsewhere
 ; is left alone. This is done with Windows' own process list from inside the installer
 ; (Toolhelp snapshot, then each match's full path), not by starting PowerShell or another
@@ -50,10 +52,17 @@
   System::Store "l"
 !macroend
 
-!macro NSIS_HOOK_PREINSTALL
+!macro HARBOR_CLOSE_APP_THEN_HELPERS
+  !ifmacrodef CheckIfAppIsRunning
+    !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !endif
   !insertmacro HARBOR_STOP_HELPERS
 !macroend
 
+!macro NSIS_HOOK_PREINSTALL
+  !insertmacro HARBOR_CLOSE_APP_THEN_HELPERS
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
-  !insertmacro HARBOR_STOP_HELPERS
+  !insertmacro HARBOR_CLOSE_APP_THEN_HELPERS
 !macroend

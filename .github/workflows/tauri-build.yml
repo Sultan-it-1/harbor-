@@ -6,8 +6,8 @@ name: tauri-build
 on:
   workflow_dispatch:
 
-# The installer is published as a release (a link that doesn't expire like an artifact); the
-# newest one is the repository's latest release, which the README's download link points at.
+# The installer is published as a release (a link that doesn't expire like an artifact). A build
+# of main becomes the repository's latest release, which the README's download link points at.
 permissions:
   contents: write
 
@@ -163,8 +163,10 @@ jobs:
           tag_name: windows-v${{ steps.installer.outputs.version }}-${{ github.run_number }}
           name: Harbor App for Windows ${{ steps.installer.outputs.version }} (build ${{ github.run_number }})
           target_commitish: ${{ github.sha }}
-          make_latest: true
-          prerelease: false
+          # Only a build of main becomes the latest release (the README's download link); a build of
+          # any other branch is published as a pre-release.
+          make_latest: ${{ github.ref == 'refs/heads/main' && 'true' || 'false' }}
+          prerelease: ${{ github.ref != 'refs/heads/main' }}
           files: harbor-windows-setup.exe
           body: |
             Harbor App for Windows, built from `${{ github.ref_name }}` @ ${{ github.sha }}: Harbor App 1.1.0's

@@ -2,55 +2,103 @@
 
 <img src="docs/media/harbor-mark.svg" width="72" alt="Harbor">
 
-# Harbor
+# Harbor App for Windows
 
-A Stremio client for Android and the web.
+A Stremio client for Windows.
 
-<a href="https://github.com/Sultan-it-1/harbor-/releases/latest/download/harbor-android.apk"><img alt="Download for Android" src="https://img.shields.io/badge/Download-Android%20APK-3DDC84?style=for-the-badge&logo=android&logoColor=white"></a>
+<a href="https://github.com/Sultan-it-1/harbor-/releases/latest/download/harbor-windows-setup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows%20installer-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
 
-<sub><a href="https://github.com/Sultan-it-1/harbor-/releases">All releases</a> · <a href="https://github.com/Sultan-it-1/harbor-/actions/workflows/android-build.yml">Builds</a> · <a href="https://github.com/Sultan-it-1/harbor-/issues">Issues</a></sub>
+<sub><a href="https://github.com/Sultan-it-1/harbor-/releases">All releases</a> · <a href="https://github.com/Sultan-it-1/harbor-/actions/workflows/tauri-build.yml">Builds</a> · <a href="https://github.com/Sultan-it-1/Harbor-App">Android app</a></sub>
 
 </div>
 
-## Android app
+This repository is the Windows desktop app only. It has the features of the Android app,
+[Harbor App](https://github.com/Sultan-it-1/Harbor-App) 1.1.0, built from the same interface, with
+a desktop player and desktop downloads. The Android APK is published in that repository.
 
-- Native player (ExoPlayer) with FFmpeg audio, so Dolby / DTS tracks play with sound.
-- Addon subtitles with adjustable size, background, colour, position and delay.
-- Phone layout with a bottom tab bar, pinch to fill the screen while watching.
-- Downloads run in the background (movies, episodes and whole seasons) and play offline, with their subtitles.
-- Search inside any "View all" list: forgives typos, understands Arabic and English, and also finds titles by year, genre or initials ("got" finds Game of Thrones).
-- A small check on the posters and episodes you've watched, following Harbor's history, your Stremio library and Trakt (switch it off in Settings).
-- Runs at the screen's highest refresh rate; video uses a judder-free rate and hardware decoding.
-- Signed releases: each new APK installs over the previous one.
+## Features
 
-### Install
+- Home, Discover, Movies, Shows, Anime (AniList), Calendar, My Library, Live TV, Downloads and Addons, with search across your addons.
+- Plays in mpv (libmpv, bundled with the app), which decodes Dolby and DTS audio itself.
+- Addon subtitles with adjustable size, colour, outline, shadow or background box, position and delay, plus line-by-line sync to the audio.
+- Two subtitles at once (for example Arabic and English), stacked or side by side, each with its own look and delay.
+- Hold the left mouse button on the video, or hold the play/pause key, to play at 2x until you let go.
+- Open the current stream in VLC, mpv, PotPlayer or MPC-HC when one is installed.
+- Skip-intro button, sleep timer, picture-in-picture, and switching source without leaving the player.
+- Download a movie, an episode or a whole season to a folder you choose, and play it offline.
+- Plays video files from a folder on your computer (My Library → Local).
+- Watched marks on posters and episodes from Harbor's history, your Stremio library and Trakt.
+- Sign in to Stremio, Trakt and Simkl; Trakt and Simkl can use your own API keys.
+- Live TV from M3U or Xtream playlists, with an EPG guide and multi-view.
+- Watch Together rooms through your own relay (Harbor can set one up on your Cloudflare account).
+- English and Arabic, with a right-to-left layout in Arabic. Themes and custom themes.
+- `stremio://` install links open in Harbor; optionally close to the system tray instead of quitting.
 
-1. Download [`harbor-android.apk`](https://github.com/Sultan-it-1/harbor-/releases/latest/download/harbor-android.apk) on your phone.
-2. Open it and allow "install from unknown sources" when asked.
+## Install
 
-Every push to `main` builds a new APK and publishes it under [Releases](https://github.com/Sultan-it-1/harbor-/releases).
+1. Download [`harbor-windows-setup.exe`](https://github.com/Sultan-it-1/harbor-/releases/latest/download/harbor-windows-setup.exe).
+2. Run it. It installs for your Windows user only, so no administrator rights are needed.
+3. Windows SmartScreen may warn because the installer isn't code-signed: choose **More info**, then **Run anyway**.
+
+To update, download the newest installer and run it: it replaces the old version and keeps your
+settings. To remove Harbor, use Windows Settings → Apps.
+
+Each release lists the installer's SHA-256, so you can check the file you downloaded
+(`Get-FileHash harbor-windows-setup.exe` in PowerShell).
+
+### التثبيت
+
+1. حمّل [`harbor-windows-setup.exe`](https://github.com/Sultan-it-1/harbor-/releases/latest/download/harbor-windows-setup.exe).
+2. شغّله. يتثبّت لمستخدم ويندوز الحالي فقط، وما يحتاج صلاحيات مسؤول.
+3. إذا طلع تحذير SmartScreen (لأن المثبّت غير موقّع): اضغط **More info** ثم **Run anyway**.
+
+للتحديث حمّل المثبّت الأحدث وشغّله، يستبدل النسخة القديمة ويحتفظ بإعداداتك.
 
 ## Development
 
+Needs Node.js 22, pnpm 9, Rust (stable, `x86_64-pc-windows-msvc`) and 7-Zip on Windows.
+
 ```bash
 pnpm install
-pnpm dev            # web UI at http://localhost:1420
-pnpm build && pnpm start   # production web build served on :1421
+pnpm dev                      # the interface alone, at http://localhost:1420
+
+pnpm run setup:libmpv         # libmpv-2.dll (the player), pinned by checksum
+pnpm run setup:mpv            # mpv.exe (thumbnails, recordings)
+pnpm tauri dev                # the Windows app
 ```
 
-Android APK (needs the Android SDK and JDK 17):
+The app also bundles `yt-dlp`, `ffmpeg` and `ffprobe`: put them in `src-tauri/binaries/` as
+`yt-dlp-x86_64-pc-windows-msvc.exe`, `ffmpeg-x86_64-pc-windows-msvc.exe` and
+`ffprobe-x86_64-pc-windows-msvc.exe` (the build workflow shows where each comes from), then:
 
 ```bash
-pnpm build
-cd android && ./gradlew assembleRelease
+pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis
+```
+
+Checks:
+
+```bash
+pnpm run check:i18n                         # every text has Arabic
+pnpm build && pnpm run test:desktop         # every screen and Settings section, English and Arabic
 ```
 
 | Path | What |
 | --- | --- |
-| `src/` | React UI (shared by web, desktop and Android) |
-| `android/` | Android shell: WebView, native player, subtitles |
-| `src-tauri/` | Desktop app (Tauri) |
-| `server.js` | Web server and API proxy |
+| `src/` | React interface (the same as the Android app's) |
+| `src-tauri/` | Windows app: window, mpv player, downloads, installer |
+| `harbor-core/` | Shared Rust code: stream parsing, filtering, scoring |
+| `relay/` | Optional Watch Together relay (Settings → Watch Together relay) |
+| `tests/` | Desktop smoke test |
+
+### Releases
+
+Run **tauri-build** from the Actions tab on `main`. It builds the installer on Windows, installs,
+updates and uninstalls it to check it, and publishes it as the latest release. A build of any other
+branch is published as a pre-release.
+
+## Credits
+
+Harbor App is based on [Harbor](https://github.com/Harborofficial/Harbor) by its original developers, used under the MIT license.
 
 ## Disclaimer
 
