@@ -40,6 +40,8 @@ export type PlayerSrc = {
   liveProgram?: string;
   isLive?: boolean;
   headers?: Record<string, string>;
+  /** A finished download played from disk (desktop): if it won't play, the source picker opens. */
+  savedCopy?: boolean;
 };
 
 export type PlayerStreamRef = {

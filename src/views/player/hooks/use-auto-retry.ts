@@ -16,6 +16,7 @@ import { isSwappedSource } from "@/lib/player/swap-state";
 import { isAndroidApp } from "@/lib/android";
 import type { LiveSource } from "./use-stream-switcher";
 import { autoPlayMediaKey, noteAutoPlayFailure } from "@/views/play-picker/picker-utils";
+import { markSavedCopyFailed } from "@/lib/download/saved-copy";
 
 type OpenPicker = (
   meta: Meta,
@@ -122,6 +123,20 @@ export function useAutoRetry(params: {
         console.warn(`[player] switched source: not leaving the player (${reason})`);
         return;
       }
+      // A finished download the player can't open (a damaged or cut-short file): the source
+      // picker instead, and Play opens the picker for it from now on (this session). Only on a
+      // player error: the stall and black-screen checks leave local files alone, as before.
+      if (src.savedCopy && reason.startsWith("playback error")) {
+        autoRetriedRef.current = true;
+        console.warn(`[player] saved file won't play: opening the source picker (${reason})`);
+        markSavedCopyFailed(src.url);
+        if (bridgeRef.current) {
+          bridgeRef.current.destroy();
+          bridgeRef.current = null;
+        }
+        openPicker(src.meta, src.episode, instantPlay || inRoom ? { autoPlay: true, noSavedCopy: true } : { autoPlay: false, noSavedCopy: true });
+        return;
+      }
       if (isLocal) {
         console.warn(`[player] local file: skipping auto-retry (${reason})`);
         return;
@@ -154,7 +169,7 @@ export function useAutoRetry(params: {
           : { autoPlay: false, noSavedCopy: true },
       );
     },
-    [src.attempt, src.meta, src.episode, src.streamRef, openPicker, instantPlay, isLocal, isLive, inRoom, src.url, src.subtitles, src.notWebReady, bridgeRef],
+    [src.attempt, src.meta, src.episode, src.streamRef, src.savedCopy, openPicker, instantPlay, isLocal, isLive, inRoom, src.url, src.subtitles, src.notWebReady, bridgeRef],
   );
 
   useEffect(() => {

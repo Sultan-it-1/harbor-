@@ -1,8 +1,14 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 pub const HDR_OVERLAY_LABEL: &str = "harbor-hdr-overlay";
+
+/// The overlay was hidden because the main window was (minimized, sent to the tray, or the
+/// downloads question showing): shown again with it.
+static HIDDEN_WITH_MAIN: AtomicBool = AtomicBool::new(false);
 
 #[cfg(windows)]
 fn set_no_activate(app: &AppHandle) {
@@ -23,6 +29,83 @@ fn set_no_activate(app: &AppHandle) {
         if cur != want {
             SetWindowLongW(target, GWL_EXSTYLE, want);
         }
+    }
+}
+
+/// Shows or hides the overlay without making it the active window (keys stay with the main
+/// window and its player).
+#[cfg(windows)]
+fn set_shown(overlay: &WebviewWindow, shown: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOWNOACTIVATE};
+    let Ok(hwnd) = overlay.hwnd() else {
+        return;
+    };
+    unsafe {
+        let _ = ShowWindow(
+            HWND(hwnd.0 as *mut _),
+            if shown { SW_SHOWNOACTIVATE } else { SW_HIDE },
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn set_shown(overlay: &WebviewWindow, shown: bool) {
+    let _ = if shown { overlay.show() } else { overlay.hide() };
+}
+
+// The overlay is a window of its own (on top of everything, so that it covers the main
+// window's video), so Windows doesn't minimize, hide, move or close it together with the main
+// window. These keep it with the main window; lib.rs, tray.rs and download.rs call them.
+
+/// The main window was minimized or hidden (to the tray, or behind the downloads question).
+pub fn main_hidden(app: &AppHandle) {
+    let Some(overlay) = app.get_webview_window(HDR_OVERLAY_LABEL) else {
+        return;
+    };
+    if !HIDDEN_WITH_MAIN.swap(true, Ordering::SeqCst) {
+        set_shown(&overlay, false);
+    }
+}
+
+/// The main window was shown, restored, moved or resized: the overlay goes back over it.
+pub fn main_shown(app: &AppHandle) {
+    let Some(overlay) = app.get_webview_window(HDR_OVERLAY_LABEL) else {
+        HIDDEN_WITH_MAIN.store(false, Ordering::SeqCst);
+        return;
+    };
+    if let Ok(((px, py), (sw, sh))) = main_rect(app) {
+        let _ = overlay.set_position(LogicalPosition::new(px, py));
+        let _ = overlay.set_size(LogicalSize::new(sw, sh));
+    }
+    if HIDDEN_WITH_MAIN.swap(false, Ordering::SeqCst) {
+        set_shown(&overlay, true);
+        #[cfg(windows)]
+        crate::webview_helpers::apply_transparency(app, HDR_OVERLAY_LABEL);
+    }
+}
+
+/// The main window moved, was resized, minimized or restored.
+pub fn main_changed(app: &AppHandle) {
+    if app.get_webview_window(HDR_OVERLAY_LABEL).is_none() {
+        return;
+    }
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+    if main.is_minimized().unwrap_or(false) || !main.is_visible().unwrap_or(true) {
+        main_hidden(app);
+    } else {
+        main_shown(app);
+    }
+}
+
+/// The main window is closing: the overlay goes with it (otherwise it stays on screen and the
+/// app keeps running, since it only quits once its last window has closed).
+pub fn close_with_main(app: &AppHandle) {
+    HIDDEN_WITH_MAIN.store(false, Ordering::SeqCst);
+    if let Some(overlay) = app.get_webview_window(HDR_OVERLAY_LABEL) {
+        let _ = overlay.close();
     }
 }
 
@@ -47,6 +130,7 @@ pub async fn hdr_overlay_open(app: AppHandle) -> Result<(), String> {
     if app.get_webview_window(HDR_OVERLAY_LABEL).is_some() {
         return hdr_overlay_sync(app).await;
     }
+    HIDDEN_WITH_MAIN.store(false, Ordering::SeqCst);
     let ((px, py), (sw, sh)) = main_rect(&app)?;
     let app_clone = app.clone();
     let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();

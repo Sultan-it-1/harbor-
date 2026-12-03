@@ -235,8 +235,7 @@ export function createMpvBridge(mpvOptions?: MpvOptions): PlayerBridge {
   // Each load() counts up: subtitles still being added for an earlier file stop there instead of
   // going into the next one (a quick switch to the next episode or another source).
   let loadGen = 0;
-  const addSourceSubs = async (subs: NonNullable<PlayerSource["subtitles"]>): Promise<void> => {
-    const gen = loadGen;
+  const addSourceSubs = async (subs: NonNullable<PlayerSource["subtitles"]>, gen: number): Promise<void> => {
     for (const s of subs) {
       if (gen !== loadGen) return;
       try {
@@ -263,8 +262,9 @@ export function createMpvBridge(mpvOptions?: MpvOptions): PlayerBridge {
     }
   };
   // The source's subtitles: mpv refuses sub-add until the file is open (also right after a
-  // loadfile, while the previous one is closing), so they go in once it has loaded.
-  let subsOnLoad: NonNullable<PlayerSource["subtitles"]> = [];
+  // loadfile, while the previous one is closing), so they go in once it has loaded. Kept with
+  // the load they belong to: only that load's "file-loaded" takes them.
+  let subsOnLoad: { gen: number; subs: NonNullable<PlayerSource["subtitles"]> } | null = null;
 
   const handleEvent = (raw: MpvEvent) => {
     if (raw.event === "property-change") {
@@ -341,10 +341,10 @@ export function createMpvBridge(mpvOptions?: MpvOptions): PlayerBridge {
       snap.errorCode = null;
       snap.errorMessage = null;
       emit();
-      if (subsOnLoad.length > 0) {
-        const subs = subsOnLoad;
-        subsOnLoad = [];
-        void addSourceSubs(subs);
+      const pending = subsOnLoad;
+      if (pending && pending.gen === loadGen) {
+        subsOnLoad = null;
+        if (pending.subs.length > 0) void addSourceSubs(pending.subs, pending.gen);
       }
     }
   };
@@ -393,8 +393,8 @@ export function createMpvBridge(mpvOptions?: MpvOptions): PlayerBridge {
       snap.hdrGamma = "";
       pendingTracks = {};
       urlByExternalFilename.clear();
-      subsOnLoad = [];
-      loadGen++;
+      subsOnLoad = null;
+      const gen = ++loadGen;
       emit();
       if (!unlistenEvent) {
         unlistenEvent = await listen<MpvEvent>("mpv://event", (ev) => handleEvent(ev.payload));
@@ -418,18 +418,19 @@ export function createMpvBridge(mpvOptions?: MpvOptions): PlayerBridge {
             if (typeof src.startAtSec === "number" && src.startAtSec > 0) {
               cmd.push("replace", 0, `start=${src.startAtSec}`);
             }
-            subsOnLoad = src.subtitles ?? [];
+            if (gen !== loadGen) return;
+            subsOnLoad = { gen, subs: src.subtitles ?? [] };
             await invoke("mpv_command", { cmd });
             window.dispatchEvent(new Event("harbor:mpv-refresh-geom"));
             return;
           } catch (err) {
             console.warn("[mpv] loadfile reload failed, falling back to recreate", err);
-            subsOnLoad = [];
+            subsOnLoad = null;
             mpvStarted = false;
           }
         }
         // Set before the start: a local file can be loaded before mpv_start returns.
-        subsOnLoad = src.subtitles ?? [];
+        subsOnLoad = { gen, subs: src.subtitles ?? [] };
         await invoke("mpv_start", {
           args: {
             url: src.url,
@@ -725,6 +726,10 @@ export function createMpvBridge(mpvOptions?: MpvOptions): PlayerBridge {
       };
     },
     destroy() {
+      // Subtitles still being fetched for this player stop here: the next player's mpv is
+      // another session, and they would land in it.
+      loadGen++;
+      subsOnLoad = null;
       if (geomTimer != null) {
         window.clearInterval(geomTimer);
         geomTimer = null;

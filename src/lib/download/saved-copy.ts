@@ -9,6 +9,12 @@ import type { PlayEpisode, PlayerSrc } from "@/lib/view";
 type Lookup = (meta: Meta, episode?: PlayEpisode) => Promise<PlayerSrc | null> | null;
 
 let lookup: Lookup | null = null;
+/** Saved files that failed to play in this session: Play opens the source picker for them. */
+const failed = new Set<string>();
+
+export function markSavedCopyFailed(path: string): void {
+  failed.add(path);
+}
 
 export function registerSavedCopyLookup(fn: Lookup): void {
   lookup = fn;
@@ -21,7 +27,8 @@ export function registerSavedCopyLookup(fn: Lookup): void {
  */
 export function savedCopyFor(meta: Meta, episode?: PlayEpisode): Promise<PlayerSrc | null> | null {
   try {
-    return lookup ? lookup(meta, episode) : null;
+    const found = lookup ? lookup(meta, episode) : null;
+    return found ? found.then((src) => (src && failed.has(src.url) ? null : src)) : null;
   } catch {
     return null;
   }

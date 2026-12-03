@@ -293,6 +293,9 @@ pub fn hold_close_for_downloads(window: &tauri::Window) -> bool {
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
+    // The HDR player controls float above every window, the question's dialog included: out
+    // of the way until it is answered ("stay" brings them back).
+    crate::hdr_overlay::main_hidden(window.app_handle());
     let _ = window.emit(
         "harbor://downloads-close-prompt",
         serde_json::json!({ "count": running }),
@@ -340,7 +343,7 @@ pub async fn download_close_answer(app: tauri::AppHandle, choice: String) {
             }
             let _ = window.close();
         }
-        _ => {}
+        _ => crate::hdr_overlay::main_shown(&app),
     }
 }
 

@@ -1026,6 +1026,7 @@ export function desktopPlayerSrc(d: DownloadItem, meta?: Meta, episode?: PlayEpi
     subtitle: d.subtitle ?? undefined,
     subtitles: extra.length > 0 ? extra : undefined,
     notWebReady: true,
+    savedCopy: true,
   };
 }
 

@@ -481,6 +481,7 @@ pub fn run() {
                     if tray::close_to_tray() {
                         api.prevent_close();
                         let _ = window.hide();
+                        hdr_overlay::main_hidden(window.app_handle());
                     } else if download::hold_close_for_downloads(window) {
                         // Downloads are running: the page asks first whether to keep them going
                         // in the tray, stop them and close, or stay (download.rs).
@@ -498,6 +499,7 @@ pub fn run() {
                                 }
                                 std::thread::sleep(std::time::Duration::from_millis(50));
                             }
+                            hdr_overlay::close_with_main(w.app_handle());
                             let _ = w.destroy();
                         });
                     }
@@ -515,7 +517,12 @@ pub fn run() {
                         serde_json::json!({ "focused": *focused, "minimized": minimized }),
                     );
                 }
+                // The HDR overlay follows the main window (hdr_overlay.rs).
+                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                    hdr_overlay::main_changed(window.app_handle());
+                }
                 tauri::WindowEvent::Destroyed => {
+                    hdr_overlay::close_with_main(window.app_handle());
                     shutdown_services(window.app_handle());
                 }
                 _ => {}

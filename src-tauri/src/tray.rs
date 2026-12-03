@@ -52,6 +52,7 @@ fn show_main(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        crate::hdr_overlay::main_shown(app);
     }
 }
 
