@@ -1,5 +1,6 @@
 const detail: Record<string, string> = {
-  Cast: "طاقم العمل",
+  // The people in a title ("Cast" alone is casting to a TV: player.ts).
+  "detail.cast": "طاقم العمل",
   Creator: "صانع العمل",
   Creators: "صنّاع العمل",
   Director: "المخرج",

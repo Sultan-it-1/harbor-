@@ -36,7 +36,7 @@ export function BackgroundPicker({
   useEffect(() => {
     if (justSetRef.current && !imageData) {
       flashError(
-        "Couldn't save that background. Your local storage is full. Try a smaller crop or clear cached data.",
+        t("Couldn't save that background. Your local storage is full. Try a smaller crop or clear cached data."),
       );
       justSetRef.current = false;
     } else if (imageData) {
@@ -51,13 +51,13 @@ export function BackgroundPicker({
     try {
       const processed = await processBackgroundImage(file);
       if (!processed) {
-        flashError("Couldn't compress this image small enough. Try a different photo or crop it down.");
+        flashError(t("Couldn't compress this image small enough. Try a different photo or crop it down."));
         return;
       }
       justSetRef.current = true;
       onImageChange(processed);
     } catch {
-      flashError("Couldn't read that image. Try a different file.");
+      flashError(t("Couldn't read that image. Try a different file."));
     } finally {
       setBusy(false);
     }

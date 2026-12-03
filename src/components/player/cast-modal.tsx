@@ -128,7 +128,7 @@ export function CastModal({
           <div className="flex items-center gap-2 border-t border-edge-soft px-6 pt-4 pb-2">
             <Users size={14} strokeWidth={2.2} className="text-ink-subtle" />
             <span className="text-[11px] font-bold uppercase tracking-[0.22em] text-ink-subtle">
-              {t("Cast")}
+              {t("detail.cast")}
             </span>
             {loading && <Loader2 size={13} className="animate-spin text-ink-subtle" />}
           </div>

@@ -24,16 +24,6 @@ export const SLOTS: PlayerSlot[] = [
   "seek-trailing",
 ];
 
-export const SLOT_LABEL: Record<PlayerSlot, string> = {
-  "top-left": "Top · left",
-  "top-right": "Top · right",
-  "seek-leading": "Above bar · left",
-  "seek-trailing": "Above bar · right",
-  "bottom-left": "Bottom · left",
-  "bottom-center": "Bottom · center",
-  "bottom-right": "Bottom · right",
-};
-
 export function slotLimit(slot: PlayerSlot): number {
   return SLOT_LIMITS[slot];
 }

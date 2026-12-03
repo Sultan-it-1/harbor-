@@ -15,6 +15,8 @@ const en: Record<string, string> = {
   "nav.arabic": "العربية",
 
   "common.search": "Search",
+  // The people in a title (the key "Cast" is casting to a TV, which Arabic words differently).
+  "detail.cast": "Cast",
   "common.back": "Back",
   "common.play": "Play",
   "common.close": "Close",

@@ -9,6 +9,7 @@ import {
   safeName,
 } from "@/lib/player/capture-path";
 import { getPlaybackPosition } from "@/lib/player/playback-clock";
+import { t } from "@/lib/i18n";
 import type { PlayerSrc } from "@/lib/view";
 
 export type FrameGrabToast = {
@@ -44,14 +45,14 @@ export function useFrameGrab(params: {
         setToast({
           id: Date.now(),
           kind: "ok",
-          text: `Screenshot saved to ${dir ? "Pictures/Harbor" : "downloads"}`,
+          text: dir ? t("Screenshot saved to Pictures/Harbor") : t("Screenshot saved to downloads"),
           path: result.path,
         });
       } else {
         setToast({
           id: Date.now(),
           kind: "error",
-          text: result.error || "Frame grab failed",
+          text: result.error || t("Frame grab failed"),
         });
       }
       dismissTimer.current = window.setTimeout(() => setToast(null), 5200);

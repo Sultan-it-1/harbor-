@@ -1453,7 +1453,7 @@ export function DetailView({
           if (detail && detail.cast.length > 0) {
             railSections.push({
               key: "cast",
-              label: t("Cast"),
+              label: t("detail.cast"),
               minHeight: 240,
               node: (
                 <Row title={t("Cast · {n}", { n: detail.cast.length })} min={128}>

@@ -12,6 +12,7 @@ import {
   type DownloadHandle,
   type DownloadProgress,
 } from "@/lib/download/video-download";
+import { t } from "@/lib/i18n";
 import { useSettings } from "@/lib/settings";
 import type { PlayEpisode } from "@/lib/view";
 
@@ -58,7 +59,7 @@ export function useVideoDownload({ url, meta, episode }: Args) {
       } catch (e) {
         setStatus({
           kind: "error",
-          message: e instanceof Error ? e.message : "Browser download failed",
+          message: e instanceof Error ? e.message : t("Browser download failed"),
         });
       }
       return;
@@ -73,12 +74,12 @@ export function useVideoDownload({ url, meta, episode }: Args) {
     try {
       path = await save({
         defaultPath,
-        filters: [{ name: "Video", extensions: [ext, "mkv", "mp4", "webm"] }],
+        filters: [{ name: t("Video"), extensions: [ext, "mkv", "mp4", "webm"] }],
       });
     } catch (e) {
       setStatus({
         kind: "error",
-        message: e instanceof Error ? e.message : "Save dialog failed",
+        message: e instanceof Error ? e.message : t("Save dialog failed"),
       });
       return;
     }
@@ -114,7 +115,7 @@ export function useVideoDownload({ url, meta, episode }: Args) {
         }
         setStatus({
           kind: "error",
-          message: e instanceof Error ? e.message : "Download failed",
+          message: e instanceof Error ? e.message : t("Download failed"),
         });
       })
       .finally(() => {

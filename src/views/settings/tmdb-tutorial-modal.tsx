@@ -3,27 +3,32 @@ import { useEffect } from "react";
 import { openUrl } from "@/lib/window";
 import { t } from "@/lib/i18n/translate";
 
-const STEPS: { title: string; body: string; callout?: boolean }[] = [
+// A function so each text goes through t() in the current UI language when the modal renders.
+const steps = (): { title: string; body: string; callout?: boolean }[] => [
   {
-    title: "Make a free TMDB account",
-    body: "Open themoviedb.org and sign up. It is completely free and takes a few seconds.",
+    title: t("Make a free TMDB account"),
+    body: t("Open themoviedb.org and sign up. It is completely free and takes a few seconds."),
   },
   {
-    title: "Open the API settings",
-    body: "Profile picture, then Settings, then API in the left sidebar. Press Create and pick Developer.",
+    title: t("Open the API settings"),
+    body: t("Profile picture, then Settings, then API in the left sidebar. Press Create and pick Developer."),
   },
   {
-    title: "Fill the form (the part everyone gets stuck on)",
-    body: "It asks for an Application URL plus a few details. None of it is ever checked. Put anything in the URL field and keep going.",
+    title: t("Fill the form (the part everyone gets stuck on)"),
+    body: t(
+      "It asks for an Application URL plus a few details. None of it is ever checked. Put anything in the URL field and keep going.",
+    ),
     callout: true,
   },
   {
-    title: "Copy your API Key (v3 auth)",
-    body: "After you submit, copy the value labelled API Key (v3 auth). It is the short one, not the long Read Access Token.",
+    title: t("Copy your API Key (v3 auth)"),
+    body: t(
+      "After you submit, copy the value labelled API Key (v3 auth). It is the short one, not the long Read Access Token.",
+    ),
   },
   {
-    title: "Paste it into Harbor",
-    body: "Drop it in the TMDB field right here. Harbor saves it on its own and the whole app lights up.",
+    title: t("Paste it into Harbor"),
+    body: t("Drop it in the TMDB field right here. Harbor saves it on its own and the whole app lights up."),
   },
 ];
 
@@ -67,7 +72,7 @@ export function TmdbGuideModal({ open, onClose }: { open: boolean; onClose: () =
           </button>
         </div>
         <div className="flex flex-col gap-4 overflow-y-auto px-6 py-6">
-          {STEPS.map((step, i) => (
+          {steps().map((step, i) => (
             <div key={step.title} className="flex gap-3.5">
               <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-raised text-[13px] font-semibold text-ink">
                 {i + 1}
@@ -79,9 +84,9 @@ export function TmdbGuideModal({ open, onClose }: { open: boolean; onClose: () =
                   <div className="mt-1 flex items-start gap-2 rounded-xl border border-accent/30 bg-accent/10 px-3.5 py-3">
                     <Check size={15} strokeWidth={2.6} className="mt-0.5 shrink-0 text-accent" />
                     <p className="text-[12.5px] leading-relaxed text-ink">
-                      For Application URL, type any address at all, like https://harbor.app or
-                      http://localhost. TMDB never visits it. The only thing you actually need is the
-                      API key.
+                      {t(
+                        "For Application URL, type any address at all, like https://harbor.app or http://localhost. TMDB never visits it. The only thing you actually need is the API key.",
+                      )}
                     </p>
                   </div>
                 )}

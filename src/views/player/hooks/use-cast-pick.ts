@@ -10,6 +10,7 @@ import type { PlayerBridge, PlayerSnapshot, TrackInfo } from "@/lib/player/bridg
 import { getPlaybackPosition } from "@/lib/player/playback-clock";
 import type { Settings } from "@/lib/settings";
 import type { PlayerSrc } from "@/lib/view";
+import { t } from "@/lib/i18n";
 import { resolveCompatibleCastUrl } from "../cast-resolve";
 import type { useCastSession } from "./use-cast-session";
 
@@ -111,12 +112,15 @@ export function useCastPick(params: {
             ? "sudo apt install ffmpeg"
             : "winget install Gyan.FFmpeg";
         setCastErrorInfo({
-          title: "Install ffmpeg",
-          message: `${resolved.caps.label} can't decode this stream natively (${resolved.reasons.join(", ")}). Harbor uses ffmpeg to convert it into a format your TV understands.`,
+          title: t("Install ffmpeg"),
+          message: t("{device} can't decode this stream natively ({reasons}). Harbor uses ffmpeg to convert it into a format your TV understands.", {
+            device: resolved.caps.label,
+            reasons: resolved.reasons.join(", "),
+          }),
           steps: [
-            `Open a terminal and run: ${installCmd}`,
-            "Restart Harbor after the install completes.",
-            "Open the cast menu and try this device again.",
+            t("Open a terminal and run: {command}", { command: installCmd }),
+            t("Restart Harbor after the install completes."),
+            t("Open the cast menu and try this device again."),
           ],
           deviceName: device.name,
         });

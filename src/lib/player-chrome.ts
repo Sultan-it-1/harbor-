@@ -235,9 +235,11 @@ export const DEFAULT_STREMIO_CONFIG: PlayerChromeConfig = {
   },
 };
 
+export type PlayerControlGroup = "transport" | "menus" | "info" | "actions";
+
 export const CONTROL_META: Record<
   PlayerControlId,
-  { label: string; group: "transport" | "menus" | "info" | "actions"; defaultSlot: PlayerSlot }
+  { label: string; group: PlayerControlGroup; defaultSlot: PlayerSlot }
 > = {
   back: { label: "Back", group: "actions", defaultSlot: "top-left" },
   "title-info": { label: "Title & info", group: "info", defaultSlot: "top-left" },
@@ -266,6 +268,111 @@ export const CONTROL_META: Record<
   fullscreen: { label: "Fullscreen", group: "transport", defaultSlot: "bottom-right" },
   "window-controls": { label: "Window buttons (minimize, maximize, close)", group: "actions", defaultSlot: "top-right" },
 };
+
+// Display names in the UI language. The `label`s above are the English source; draw these
+// instead. Every text is a literal t("…") so scripts/check-i18n.mjs can see it.
+// `t` is useT()'s translator or the `t` exported from "@/lib/i18n".
+export type ChromeTranslate = (key: string, vars?: Record<string, string | number>) => string;
+
+const CONTROL_LABEL: Record<PlayerControlId, (t: ChromeTranslate) => string> = {
+  back: (t) => t("Back"),
+  "title-info": (t) => t("Title & info"),
+  "time-start": (t) => t("Time elapsed"),
+  "time-end": (t) => t("Time remaining or duration"),
+  volume: (t) => t("Volume"),
+  dvr: (t) => t("DVR record (Live TV)"),
+  download: (t) => t("Download"),
+  "prev-episode": (t) => t("Previous episode"),
+  "seek-back": (t) => t("Seek back 10s"),
+  "play-pause": (t) => t("Play / Pause"),
+  "seek-forward": (t) => t("Seek forward 10s"),
+  "next-episode": (t) => t("Next episode"),
+  "pick-another": (t) => t("Switch stream / TV Guide"),
+  "audio-menu": (t) => t("Audio tracks"),
+  "subtitle-menu": (t) => t("Subtitles"),
+  "speed-menu": (t) => t("Playback speed"),
+  "aspect-menu": (t) => t("Aspect ratio"),
+  "anime4k-menu": () => "Anime4K",
+  "hdr-toggle": (t) => t("HDR to SDR toggle"),
+  "draw-toggle": (t) => t("Draw on video"),
+  screenshot: (t) => t("Screenshot"),
+  pip: (t) => t("Picture-in-picture"),
+  cast: (t) => t("Cast"),
+  "external-player": (t) => t("Open in another player"),
+  fullscreen: (t) => t("Fullscreen"),
+  "window-controls": (t) => t("Window buttons (minimize, maximize, close)"),
+};
+
+export function controlLabel(id: PlayerControlId, t: ChromeTranslate): string {
+  return CONTROL_LABEL[id]?.(t) ?? id;
+}
+
+const CONTROL_GROUP_LABEL: Record<PlayerControlGroup, (t: ChromeTranslate) => string> = {
+  transport: (t) => t("Transport"),
+  menus: (t) => t("Menus"),
+  info: (t) => t("Info"),
+  actions: (t) => t("Actions"),
+};
+
+export function controlGroupLabel(group: PlayerControlGroup, t: ChromeTranslate): string {
+  return CONTROL_GROUP_LABEL[group]?.(t) ?? group;
+}
+
+const PANEL_LABEL: Record<PanelId, (t: ChromeTranslate) => string> = {
+  avatars: (t) => t("Viewer avatars"),
+  chat: (t) => t("Chat"),
+  episodes: (t) => t("Next-up episodes tab"),
+};
+
+export function panelLabel(id: PanelId, t: ChromeTranslate): string {
+  return PANEL_LABEL[id]?.(t) ?? id;
+}
+
+const SLOT_DISPLAY_LABEL: Record<PlayerSlot, (t: ChromeTranslate) => string> = {
+  "top-left": (t) => t("Top · left"),
+  "top-right": (t) => t("Top · right"),
+  "seek-leading": (t) => t("Above bar · left"),
+  "seek-trailing": (t) => t("Above bar · right"),
+  "bottom-left": (t) => t("Bottom · left"),
+  "bottom-center": (t) => t("Bottom · center"),
+  "bottom-right": (t) => t("Bottom · right"),
+};
+
+export function slotLabel(slot: PlayerSlot, t: ChromeTranslate): string {
+  return SLOT_DISPLAY_LABEL[slot]?.(t) ?? slot;
+}
+
+// The states in CONTROL_STATES (English in STATE_LABEL).
+export function controlStateLabel(state: string, t: ChromeTranslate): string {
+  switch (state) {
+    case "playing":
+      return t("Playing");
+    case "paused":
+      return t("Paused");
+    case "fullscreen":
+      return t("Fullscreen");
+    case "windowed":
+      return t("Windowed");
+    case "active":
+      return t("Active");
+    case "inactive":
+      return t("Inactive");
+    case "connected":
+      return t("Connected");
+    case "idle":
+      return t("Idle");
+    case "recording":
+      return t("Recording");
+    case "downloading":
+      return t("Downloading");
+    case "complete":
+      return t("Complete");
+    case "error":
+      return t("Error");
+    default:
+      return STATE_LABEL[state] ?? state;
+  }
+}
 
 export type ThemeId = "default" | "stremio";
 
