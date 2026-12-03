@@ -29,10 +29,18 @@
     <link rel="apple-touch-icon" href="/favicon.png" />
     <meta name="theme-color" content="#0d0d0d" />
     <script>
-      if ('serviceWorker' in navigator && !window.HarborAndroid) {
+      // Only in a browser. The Android and desktop apps serve the page from their own protocol,
+      // which a service worker's requests don't reach (on Windows the app then opened on
+      // "can't reach this page"); a stale one from an older build is removed.
+      var inApp = window.HarborAndroid || window.__TAURI_INTERNALS__;
+      if ('serviceWorker' in navigator && !inApp) {
         window.addEventListener('load', () => {
           navigator.serviceWorker.register('/sw.js').catch(err => console.log('SW setup failed', err));
         });
+      } else if ('serviceWorker' in navigator && inApp) {
+        navigator.serviceWorker.getRegistrations().then(function (rs) {
+          rs.forEach(function (r) { r.unregister(); });
+        }).catch(function () {});
       }
     </script>
     <title>Harbor</title>
