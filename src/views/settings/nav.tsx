@@ -7,6 +7,7 @@ import { useView } from "@/lib/view";
 import { settingsAnchor, type SectionId } from "./shared";
 import { markSectionSeen, useSettingsNew } from "./settings-new";
 import { AppUpdateCard } from "./app-update-card";
+import { UPDATES_AVAILABLE } from "@/lib/updater/use-update";
 
 type IconProps = { size?: number; strokeWidth?: number };
 
@@ -451,7 +452,7 @@ const SETTINGS_OPTIONS: SettingsOption[] = [
   { label: "Hide watched in catalogs", section: "library", anchorTitle: "Home layout", keywords: ["hide watched", "hide finished", "watched filter", "catalog filter", "trakt history", "seen"] },
   { label: "Downloads folder", section: "advanced", anchorTitle: "Downloads", keywords: ["downloads", "download folder", "location", "directory", "save", "path", "choose folder", "open folder"] },
   { label: "Local torrent engine", section: "p2p", anchorTitle: "Local engine", keywords: ["local engine", "torrent engine", "p2p", "librqbit", "self-test", "self test", "restart engine", "peer test", "connectivity"] },
-  { label: "Your streaming server address", section: "p2p", anchorTitle: "Your streaming server address", keywords: ["streaming server", "server address", "localhost", "wifi", "lan", "start server", "stop server", "restart server", "harbor in browser", "web ui", "11470", "11471", "web version", "use exclusively", "strict"] },
+  { label: "Harbor on your network", section: "p2p", anchorTitle: "Harbor on your network", keywords: ["harbor in browser", "harbor in your browser", "web ui", "web app", "web version", "browser", "server address", "localhost", "wifi", "lan", "network", "11471"] },
   { label: "Remote streaming server", section: "p2p", anchorTitle: "Remote streaming server", keywords: ["remote server", "server url", "ip address", "test connection", "forget server", "use exclusively", "strict", "vpn", "home server", "stremio service"] },
   { label: "Anime4K presets & modes", section: "player", anchorTitle: "Anime4K presets", keywords: ["anime4k", "setup", "download shaders", "install anime4k", "re-download", "quality", "performance", "mode a", "mode b", "mode c", "apply to anime only", "anime detection"] },
   { label: "Internet speed / bandwidth", section: "player", anchorTitle: "Internet speed", keywords: ["internet speed", "bandwidth", "cap", "limit", "mbps", "gbps", "speed test", "fiber", "gigabit", "data"] },
@@ -548,7 +549,15 @@ const PHONE_HIDDEN_ANCHORS = new Set<string>([
   "Stremio install links",
   "Discord Rich Presence",
   "Window title bar",
-  "Your streaming server address",
+  "Harbor on your network",
+]);
+// Sections this build doesn't draw: search must not offer them. The desktop updater has no
+// update server any more (UPDATES_AVAILABLE), so Advanced has no Updates section, and only the
+// desktop app serves Harbor to the network.
+const IS_DESKTOP = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+const UNAVAILABLE_ANCHORS = new Set<string>([
+  ...(IS_DESKTOP && UPDATES_AVAILABLE ? [] : ["Updates"]),
+  ...(IS_DESKTOP ? [] : ["Harbor on your network"]),
 ]);
 const VISIBLE_NAV_GROUPS = isPhoneLayout()
   ? NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((it) => !PHONE_HIDDEN_SECTIONS.has(it.id)) })).filter((g) => g.items.length > 0)
@@ -593,8 +602,9 @@ export function SettingsNav({
     if (!trimmed) return null;
     return SETTINGS_OPTIONS.filter(
       (o) =>
-        // Search never opens a section the phone hides (mpv, hotkeys…).
+        // Search never opens a section the phone hides (mpv, hotkeys…), or one no build draws.
         !(isPhoneLayout() && (PHONE_HIDDEN_SECTIONS.has(o.section) || (o.anchorTitle != null && PHONE_HIDDEN_ANCHORS.has(o.anchorTitle)))) &&
+        !(o.anchorTitle != null && UNAVAILABLE_ANCHORS.has(o.anchorTitle)) &&
         (o.label.toLowerCase().includes(trimmed) ||
           (o.keywords ?? []).some((k) => k.toLowerCase().includes(trimmed))),
     );
@@ -650,6 +660,11 @@ export function SettingsNav({
     advanced: null,
   };
 
+  // The status words drawn next to a section's name; the rest (counts, language codes, the
+  // player engine's name) read the same in every language.
+  const chipText = (chip: string) =>
+    chip === "live" ? t("live") : chip === "on" ? t("on") : chip === "lite" ? t("lite") : chip === "max" ? t("max") : chip;
+
   const renderItem = ({ id, label, Icon }: NavItem) => {
     const isActive = id === active;
     const chip = status[id];
@@ -693,7 +708,7 @@ export function SettingsNav({
                     : "bg-canvas/70 text-ink-subtle"
                 }`}
               >
-                {chip}
+                {chipText(chip)}
               </span>
             )}
           </span>
@@ -866,7 +881,7 @@ export function SettingsNav({
                               : "bg-canvas/70 text-ink-subtle"
                           }`}
                         >
-                          {chip}
+                          {chipText(chip)}
                         </span>
                       )}
                     </span>

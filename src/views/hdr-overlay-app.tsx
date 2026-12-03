@@ -1,5 +1,6 @@
 import { Component, useEffect, useMemo, useRef, useState } from "react";
 import { AuthProvider } from "@/lib/auth";
+import { ProfilesProvider } from "@/lib/profiles";
 import { SettingsProvider } from "@/lib/settings";
 import { ShellLayer } from "./player/shell-layer";
 import { DragClickStage } from "./player/drag-click-stage";
@@ -8,6 +9,7 @@ import { createForwardingMpvBridge } from "@/lib/player/mpv-forward";
 import { hdrOverlayEmitAction, onHdrStageProps } from "@/lib/hdr-overlay";
 import { SecondSubProvider, type SecondSubControls } from "@/lib/player/second-sub-context";
 import type { PlayerSrc } from "@/lib/view";
+import type { ExternalPlayer } from "@/lib/external-player";
 
 export type HdrStagePayload = {
   snap: PlayerSnapshot;
@@ -22,6 +24,9 @@ export type HdrStagePayload = {
   hasPrevEp: boolean;
   hasNextEp: boolean;
   pipMode: boolean;
+  /** Whether "open in another player" would hand over a stream (not a file on this PC): the
+   *  menu leaves out "Windows default" when Windows has no app for that. */
+  externalOpensStream?: boolean;
 };
 
 function emitDead() {
@@ -54,14 +59,18 @@ export function HdrOverlayApp() {
       window.removeEventListener("pagehide", emitDead);
     };
   }, []);
+  // The same providers as the main window (AuthProvider reads the active profile), inside the
+  // error boundary so that a crash anywhere tells the main window to take the controls back.
   return (
-    <AuthProvider>
-      <SettingsProvider>
-        <OverlayErrorBoundary>
-          <HdrOverlayChrome />
-        </OverlayErrorBoundary>
-      </SettingsProvider>
-    </AuthProvider>
+    <OverlayErrorBoundary>
+      <ProfilesProvider>
+        <AuthProvider>
+          <SettingsProvider>
+            <HdrOverlayChrome />
+          </SettingsProvider>
+        </AuthProvider>
+      </ProfilesProvider>
+    </OverlayErrorBoundary>
   );
 }
 
@@ -220,7 +229,9 @@ function HdrOverlayChrome() {
           season={src.episode?.season ?? null}
           episode={src.episode?.episode ?? null}
           download={download}
-          onOpenExternal={(player) => act("hdr-stage://open-external", { player })}
+          onOpenExternal={Object.assign((player: ExternalPlayer) => act("hdr-stage://open-external", { player }), {
+            opensStream: () => payload.externalOpensStream,
+          })}
           sleep={undefined}
         />
       </SecondSubProvider>

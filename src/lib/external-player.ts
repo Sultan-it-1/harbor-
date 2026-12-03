@@ -10,6 +10,21 @@ export type ExternalPlayer = {
   name: string;
   /** Where the program was found, shown as a hint. */
   path?: string;
+  /**
+   * "system" only: whether the system's default app can be given a network stream. On
+   * Windows a stream goes to the app Windows plays video files with, and there may be none
+   * that takes an address (only a browser or a Store app). Left out where it isn't known.
+   */
+  streams?: boolean;
+};
+
+/**
+ * Opens the video playing now in another app, as the player view hands it to its controls.
+ * `opensStream` says whether that is a network stream rather than a file on this computer;
+ * it is missing where that isn't known (the HDR overlay window only passes the pick on).
+ */
+export type ExternalOpener = ((player: ExternalPlayer) => void | Promise<void>) & {
+  opensStream?: () => boolean;
 };
 
 export type ExternalOpenRequest = {
@@ -39,11 +54,35 @@ export function externalPlayerLabel(p: ExternalPlayer, t: (key: string) => strin
   return p.id === "system" ? systemPlayerLabel(t) : p.name;
 }
 
+/**
+ * A file on this computer, as the player gets it: a plain path ("C:\…", "\\server\…", "/…")
+ * or a file:// address. Anything else is a network stream.
+ */
+export function isLocalFileAddress(url: string): boolean {
+  const s = url.trim();
+  return /^file:\/\//i.test(s) || /^[a-z]:[\\/]/i.test(s) || s.startsWith("\\\\") || s.startsWith("/");
+}
+
+/**
+ * Whether a player can be picked for what is playing: the system's default app is left out
+ * for a stream when it can't open one. `stream` is undefined where that isn't known.
+ */
+export function externalPlayerUsable(p: ExternalPlayer, stream: boolean | undefined): boolean {
+  return !(p.id === "system" && stream === true && p.streams === false);
+}
+
 let lastFound: ExternalPlayer[] | null = null;
+
+/** The installed players, then the system's default app: from the list on Windows (where it
+ * says whether it takes streams), otherwise always offered. */
+function withSystemPlayer(found: ExternalPlayer[]): ExternalPlayer[] {
+  const system = found.find((p) => p.id === "system");
+  return [...found.filter((p) => p.id !== "system"), system ?? SYSTEM_PLAYER];
+}
 
 /** The last list found, so a menu can show it at once while it looks again. */
 export function knownExternalPlayers(): ExternalPlayer[] | null {
-  return lastFound ? [...lastFound, SYSTEM_PLAYER] : null;
+  return lastFound ? withSystemPlayer(lastFound) : null;
 }
 
 /** Installed players, then the system's default app, which is always there. */
@@ -53,7 +92,7 @@ export async function listExternalPlayers(): Promise<ExternalPlayer[]> {
   } catch {
     lastFound = lastFound ?? [];
   }
-  return [...lastFound, SYSTEM_PLAYER];
+  return withSystemPlayer(lastFound);
 }
 
 export async function openInExternalPlayer(req: ExternalOpenRequest): Promise<void> {

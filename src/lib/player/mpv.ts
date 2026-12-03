@@ -230,6 +230,42 @@ export function createMpvBridge(mpvOptions?: MpvOptions): PlayerBridge {
     emit();
   };
 
+  // The source's own subtitles (a saved download's extra files, a stream's addon subtitles),
+  // added without selecting them. Addresses on the web are downloaded first.
+  // Each load() counts up: subtitles still being added for an earlier file stop there instead of
+  // going into the next one (a quick switch to the next episode or another source).
+  let loadGen = 0;
+  const addSourceSubs = async (subs: NonNullable<PlayerSource["subtitles"]>): Promise<void> => {
+    const gen = loadGen;
+    for (const s of subs) {
+      if (gen !== loadGen) return;
+      try {
+        let url = s.url;
+        if (/^https?:/i.test(url)) {
+          try {
+            url = await invoke<string>("sub_download", { url: s.url });
+          } catch {
+            /* fall back to remote URL */
+          }
+        }
+        if (gen !== loadGen) return;
+        // Remembered by the address it came from (to put the same one back later).
+        if (url !== s.url) urlByExternalFilename.set(url, s.url);
+        await invoke("mpv_sub_add", {
+          url,
+          lang: s.lang ?? null,
+          title: null,
+          select: false,
+        });
+      } catch {
+        /* noop */
+      }
+    }
+  };
+  // The source's subtitles: mpv refuses sub-add until the file is open (also right after a
+  // loadfile, while the previous one is closing), so they go in once it has loaded.
+  let subsOnLoad: NonNullable<PlayerSource["subtitles"]> = [];
+
   const handleEvent = (raw: MpvEvent) => {
     if (raw.event === "property-change") {
       const name = raw.name;
@@ -242,6 +278,9 @@ export function createMpvBridge(mpvOptions?: MpvOptions): PlayerBridge {
       if (name === "eof-reached" && data === true) snap.status = "ended";
       if (name === "volume" && typeof data === "number") snap.volume = data / 100;
       if (name === "mute" && typeof data === "boolean") snap.muted = data;
+      // mpv's own speed: what the speed menu and the hold-to-speed badge show, and what a
+      // hold goes back to when it ends.
+      if (name === "speed" && typeof data === "number" && Number.isFinite(data) && data > 0) snap.rate = data;
       if (name === "track-list" && Array.isArray(data)) {
         const list = data as Array<Record<string, unknown>>;
         pendingTracks["track-list"] = list;
@@ -302,6 +341,11 @@ export function createMpvBridge(mpvOptions?: MpvOptions): PlayerBridge {
       snap.errorCode = null;
       snap.errorMessage = null;
       emit();
+      if (subsOnLoad.length > 0) {
+        const subs = subsOnLoad;
+        subsOnLoad = [];
+        void addSourceSubs(subs);
+      }
     }
   };
 
@@ -349,6 +393,8 @@ export function createMpvBridge(mpvOptions?: MpvOptions): PlayerBridge {
       snap.hdrGamma = "";
       pendingTracks = {};
       urlByExternalFilename.clear();
+      subsOnLoad = [];
+      loadGen++;
       emit();
       if (!unlistenEvent) {
         unlistenEvent = await listen<MpvEvent>("mpv://event", (ev) => handleEvent(ev.payload));
@@ -372,41 +418,24 @@ export function createMpvBridge(mpvOptions?: MpvOptions): PlayerBridge {
             if (typeof src.startAtSec === "number" && src.startAtSec > 0) {
               cmd.push("replace", 0, `start=${src.startAtSec}`);
             }
+            subsOnLoad = src.subtitles ?? [];
             await invoke("mpv_command", { cmd });
-            for (const s of src.subtitles ?? []) {
-              try {
-                let url = s.url;
-                if (/^https?:/i.test(url)) {
-                  try {
-                    url = await invoke<string>("sub_download", { url: s.url });
-                  } catch {
-                    /* fall back to remote URL */
-                  }
-                }
-                // Remembered by the address it came from (to put the same one back later).
-                if (url !== s.url) urlByExternalFilename.set(url, s.url);
-                await invoke("mpv_sub_add", {
-                  url,
-                  lang: s.lang ?? null,
-                  title: null,
-                  select: false,
-                });
-              } catch {
-                /* noop */
-              }
-            }
             window.dispatchEvent(new Event("harbor:mpv-refresh-geom"));
             return;
           } catch (err) {
             console.warn("[mpv] loadfile reload failed, falling back to recreate", err);
+            subsOnLoad = [];
             mpvStarted = false;
           }
         }
+        // Set before the start: a local file can be loaded before mpv_start returns.
+        subsOnLoad = src.subtitles ?? [];
         await invoke("mpv_start", {
           args: {
             url: src.url,
             startAtSec: src.startAtSec ?? null,
-            subtitles: (src.subtitles ?? []).map((s) => ({ url: s.url, lang: s.lang ?? null })),
+            // Added on "file-loaded" instead (above): mpv drops a sub-add sent before loadfile.
+            subtitles: [],
             anime4k: opts.anime4k,
             hdrToSdr: opts.hdrToSdr,
             embed: opts.embed === true,
@@ -509,7 +538,18 @@ export function createMpvBridge(mpvOptions?: MpvOptions): PlayerBridge {
       invoke("mpv_set_property", { name: "mute", value: m }).catch(() => {});
     },
     setRate(r) {
-      invoke("mpv_set_property", { name: "speed", value: r }).catch(() => {});
+      // Shown right away; mpv's "speed" event confirms it (and puts it back if mpv refuses).
+      const prev = snap.rate;
+      if (Number.isFinite(r) && r > 0 && r !== prev) {
+        snap.rate = r;
+        emit();
+      }
+      invoke("mpv_set_property", { name: "speed", value: r }).catch(() => {
+        if (snap.rate === r && r !== prev) {
+          snap.rate = prev;
+          emit();
+        }
+      });
     },
     setAudioTrack(id) {
       invoke("mpv_set_property", { name: "aid", value: Number(id) || id }).catch(() => {});

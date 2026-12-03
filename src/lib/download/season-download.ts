@@ -2,7 +2,8 @@
 // picker uses, take the best stream that can actually be saved, resolve it (debrid /
 // direct), check that its link isn't a placeholder and queue the download (best-source.ts).
 // Runs one episode at a time, and keeps running when you leave the page (or, on Android,
-// the app).
+// the app). The downloads it queues run in the downloads store (on desktop two at a time, the
+// rest shown as "Queued"; the stream's headers go with each one).
 import { useSyncExternalStore } from "react";
 import type { Meta } from "@/lib/cinemeta";
 import type { DebridStore } from "@/lib/debrid/types";
@@ -156,9 +157,14 @@ export function seasonJobKey(metaId: string, episodes: PlayEpisode[]): string {
   return `${metaId}|s${episodes[0]?.season ?? ""}`;
 }
 
-// Android: the queue lives in the page, which goes away when the app is swiped out of Recents.
-// The episodes still to do are kept in storage and picked up on the next start.
+// The queue lives in the page, which goes away when the app is swiped out of Recents (Android)
+// or its window is closed (desktop). The episodes still to do are kept in storage and picked up
+// on the next start (Android: App.tsx; desktop: downloads-store.ts).
 const SAVED_JOBS_KEY = "harbor.seasonJobs";
+
+function keepsQueues(): boolean {
+  return isAndroidApp() || (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window);
+}
 type SavedJob = { key: string; meta: Meta; episodes: PlayEpisode[] };
 
 function readSavedJobs(): SavedJob[] {
@@ -171,7 +177,7 @@ function readSavedJobs(): SavedJob[] {
 }
 
 function saveJob(key: string, meta: Meta, episodes: PlayEpisode[] | null) {
-  if (!isAndroidApp()) return;
+  if (!keepsQueues()) return;
   try {
     const rest = readSavedJobs().filter((j) => j.key !== key);
     if (episodes && episodes.length > 0) {
@@ -213,7 +219,8 @@ function waitForNetworkThenResume(): void {
 }
 
 /**
- * On start (Android): carry on with season queues the app was closed in the middle of. Offline
+ * On start (Android and desktop): carry on with season queues the app was closed in the middle
+ * of. Offline
  * (a train, airplane mode) it waits for the connection: started then, every episode would fail
  * and the queue would be dropped.
  */

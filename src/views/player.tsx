@@ -897,6 +897,7 @@ export function PlayerView({ src }: { src: PlayerSrc }) {
           hasPrevEp: canChangeEpisode && !!adjacent.prev,
           hasNextEp: canChangeEpisode && !!adjacent.next,
           pipMode,
+          externalOpensStream: openExternal?.opensStream?.(),
         }}
         handlers={{
           playPause: playPauseToggle,

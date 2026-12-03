@@ -20,7 +20,7 @@ import { autoPlayMediaKey, noteAutoPlayFailure } from "@/views/play-picker/picke
 type OpenPicker = (
   meta: Meta,
   episode?: PlayEpisode,
-  opts?: { autoPlay?: boolean; attempt?: number },
+  opts?: { autoPlay?: boolean; attempt?: number; noSavedCopy?: boolean },
 ) => void;
 
 export function useAutoRetry(params: {
@@ -151,7 +151,7 @@ export function useAutoRetry(params: {
         src.episode,
         instantPlay || inRoom
           ? { autoPlay: true, attempt: nextAttempt }
-          : { autoPlay: false },
+          : { autoPlay: false, noSavedCopy: true },
       );
     },
     [src.attempt, src.meta, src.episode, src.streamRef, openPicker, instantPlay, isLocal, isLive, inRoom, src.url, src.subtitles, src.notWebReady, bridgeRef],

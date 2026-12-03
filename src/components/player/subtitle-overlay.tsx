@@ -1,6 +1,7 @@
 import type { Ref } from "react";
 import { useSettings } from "@/lib/settings";
 import { SUB_MARGIN_MAX, type FullSubLook } from "@/lib/player/dual-subs";
+import { fixSubtitleBidi } from "@/lib/subtitle-bidi";
 
 /** Where a subtitle sits. "bottom" is the usual place (its own distance from the bottom).
  *  The others are used when a second subtitle shows with the first one. */
@@ -32,7 +33,10 @@ export function SubtitleOverlay({ text, startSec, scale = 1, look, placement, bo
   const align = s.subAlignX || "center";
   const family = fontFamilyFor(s.subFontFamily);
   const style = s.subStyle ?? "shadow";
-  const lines = text.split("\n");
+  // Each line takes its direction from its own first strong letter (dir="auto"), and an Arabic
+  // line that starts with a Latin word gets a right-to-left mark first, so its punctuation ends
+  // up on the left (the same rule as the Android app's subtitles).
+  const lines = fixSubtitleBidi(text).split("\n");
 
   const justify = align === "left" ? "justify-start" : align === "right" ? "justify-end" : "justify-center";
 
@@ -102,7 +106,9 @@ export function SubtitleOverlay({ text, startSec, scale = 1, look, placement, bo
       <div className={half ? "max-w-full" : "max-w-[80%]"} style={boxStyle}>
         <div style={baseTextStyle}>
           {lines.map((line, i) => (
-            <div key={i}>{line}</div>
+            <div key={i} dir="auto">
+              {line}
+            </div>
           ))}
         </div>
       </div>

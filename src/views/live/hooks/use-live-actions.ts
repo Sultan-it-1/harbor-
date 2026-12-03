@@ -1,6 +1,4 @@
 import { useCallback } from "react";
-import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { buildCatchupUrl } from "@/lib/iptv/catchup";
 import { headersFromChannel } from "@/lib/iptv/channel-headers";
 import { recordChannelPlay } from "@/lib/iptv/channel-stats";
@@ -83,20 +81,18 @@ export function useLiveActions(params: {
       const source = settings.iptvPlaylists.find((s) => s.id === id);
       const filename = suggestExportFilename(source?.name ?? "playlist");
       try {
-        // The Android app (and the web page) have no Tauri dialog / file plugins: the export
-        // threw there and nothing happened. They save through downloadText instead (on
-        // Android the system "save as" screen), which says whether a file was written.
-        if (isWeb()) {
-          const saved = await downloadText(filename, buildM3u(playlist.channels, playlist.epgUrl), ["m3u", "m3u8"], "M3U Playlist");
-          if (!saved) void alertDialog(t("The playlist was not saved."));
-          return;
-        }
-        const target = await saveDialog({
-          defaultPath: filename,
-          filters: [{ name: "M3U Playlist", extensions: ["m3u", "m3u8"] }],
-        });
-        if (!target) return;
-        await writeTextFile(target, buildM3u(playlist.channels, playlist.epgUrl));
+        // downloadText saves on every platform: the desktop app through its save dialog and the
+        // app's own save_text_file command (the file plugin may not write where the user picks),
+        // Android through the system "save as" screen, the web page as a browser download.
+        const saved = await downloadText(
+          filename,
+          buildM3u(playlist.channels, playlist.epgUrl),
+          ["m3u", "m3u8"],
+          t("M3U playlist"),
+        );
+        // Cancelling the desktop save dialog is the user's choice, not a failure. Android and
+        // the web page only report whether a file was written.
+        if (!saved && isWeb()) void alertDialog(t("The playlist was not saved."));
       } catch (e) {
         console.warn("[live] export playlist failed", e);
         void alertDialog(t("Couldn't export the playlist."));

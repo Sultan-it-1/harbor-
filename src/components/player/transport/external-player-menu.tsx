@@ -3,9 +3,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import {
   externalPlayerLabel,
+  externalPlayerUsable,
   knownExternalPlayers,
   listExternalPlayers,
   readLastExternalPlayer,
+  type ExternalOpener,
   type ExternalPlayer,
   type ExternalPlayerId,
 } from "@/lib/external-player";
@@ -15,13 +17,15 @@ import { Tooltip } from "./tooltip";
  * "Open in another player": lists the media players installed on this computer and the
  * system's default app. The same menu serves both player layouts, in the top bar or the
  * bottom one, so it opens towards the middle of the screen from wherever the button is.
+ * The system's default app is left out for a stream when it can't open one (on Windows, when
+ * the app it plays videos with is a browser or a Store app).
  */
 export function ExternalPlayerMenu({
   onOpen,
   onOpenChange,
   stremio,
 }: {
-  onOpen: (player: ExternalPlayer) => void | Promise<void>;
+  onOpen: ExternalOpener;
   onOpenChange?: (open: boolean) => void;
   /** Stremio layout: its larger square buttons. */
   stremio?: boolean;
@@ -36,6 +40,8 @@ export function ExternalPlayerMenu({
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
   const last = open ? readLastExternalPlayer() : null;
+  // Read when the menu opens: the source can change while it is closed.
+  const stream = open ? onOpen.opensStream?.() : undefined;
 
   useEffect(() => {
     onOpenChange?.(open);
@@ -88,11 +94,12 @@ export function ExternalPlayerMenu({
         open ? "bg-white/22 text-white hover:bg-white/30" : "text-white/85 hover:bg-white/10 hover:text-white"
       }`;
   const onlySystem = players != null && players.every((p) => p.id === "system");
+  const usable = players?.filter((p) => externalPlayerUsable(p, stream)) ?? null;
   // The player picked last time comes first, so opening there again is the top row.
   const ordered =
-    players == null || last == null
-      ? players
-      : [...players.filter((p) => p.id === last), ...players.filter((p) => p.id !== last)];
+    usable == null || last == null
+      ? usable
+      : [...usable.filter((p) => p.id === last), ...usable.filter((p) => p.id !== last)];
 
   return (
     <div ref={wrap} className="relative">

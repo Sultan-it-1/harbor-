@@ -1,12 +1,16 @@
+import { invoke } from "@tauri-apps/api/core";
 import { downloadDir as systemDownloadDir } from "@tauri-apps/api/path";
 import { exists, remove } from "@tauri-apps/plugin-fs";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useSyncExternalStore } from "react";
 import type { Meta } from "@/lib/cinemeta";
-import type { PlayEpisode } from "@/lib/view";
+import { t } from "@/lib/i18n";
+import type { PlayEpisode, PlayerSrc } from "@/lib/view";
 import { MIN_REAL_SIZE_BYTES } from "@/lib/streams/preflight";
+import { normalizeLang } from "@/lib/subtitles/language";
 import { buildDefaultFilename } from "./filename";
-import { startDownload, type DownloadHandle } from "./video-download";
+import { registerSavedCopyLookup } from "./saved-copy";
+import { startDownload, type DownloadError, type DownloadHandle, type DownloadProgress } from "./video-download";
 import {
   androidDownloadsAvailable,
   gatherDownloadSubtitles,
@@ -22,6 +26,36 @@ import {
 
 // Android app: the app downloads the files itself, in the background (see android-downloads.ts).
 const ANDROID = androidDownloadsAvailable();
+// The desktop app's other windows (the HDR overlay, the player popup, picture-in-picture) load
+// this same code. Only the main window runs downloads and writes the list: another window doing
+// it too would start a second run of the same download, cancelling the first.
+const IN_TAURI = !ANDROID && typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+const OTHER_WINDOW = IN_TAURI && tauriWindowLabel() !== "main";
+// Desktop app: downloads run in the app (src-tauri/src/download.rs), at most MAX_PARALLEL at a
+// time, the rest wait their turn; each can be paused and carries on from its .part file.
+const DESKTOP = IN_TAURI && !OTHER_WINDOW;
+
+function tauriWindowLabel(): string | null {
+  try {
+    const meta = (window as unknown as { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label?: string } } } })
+      .__TAURI_INTERNALS__?.metadata;
+    return meta?.currentWindow?.label ?? null;
+  } catch {
+    return null;
+  }
+}
+const MAX_PARALLEL = 2;
+
+/** A subtitle saved next to a desktop download's video. */
+export type SavedSubFile = {
+  path: string;
+  /** The address it was downloaded from (so it isn't saved twice). */
+  src: string;
+  lang?: string;
+  label?: string;
+  /** Named "<video>.<lang>.<ext>": mpv loads it with the video by itself. */
+  autoLoad?: boolean;
+};
 
 export type DownloadItem = {
   id: string;
@@ -41,16 +75,16 @@ export type DownloadItem = {
   bytesPerSec: number;
   error: string | null;
   startedAt: number;
-  /** Android: "Queued", "Waiting for internet", "Retrying in 10s", "Paused"… */
+  /** Android and desktop: "Queued", "Waiting for internet", "Retrying in 10s", "Paused"… */
   note?: string | null;
-  /** Android: paused by the user (still counts as an unfinished download). */
+  /** Android and desktop: paused by the user (still counts as an unfinished download). */
   paused?: boolean;
-  /** Android: false when retrying can't help (the app lost the download or its link). */
+  /** Android and desktop: false when retrying can't help (the app lost the download or its link). */
   retryable?: boolean;
-  /** Android: subtitles saved with the video, and whether a search is still running. */
+  /** Android and desktop: subtitles saved with the video, and whether a search is still running. */
   subsCount?: number;
   subsState?: "searching" | "done" | null;
-  /** Android: the note/error as a code + parameters the Downloads page translates. */
+  /** Android and desktop: the note/error as a code + parameters the Downloads page translates. */
   code?: string | null;
   http?: number;
   sec?: number;
@@ -61,6 +95,18 @@ export type DownloadItem = {
   /** The smallest size its file can really have (downloadMinBytes); 0 = any size. Absent on
    *  downloads from before this was kept: those count as films and episodes. */
   minBytes?: number;
+  /** Desktop: the stream's own headers, sent again when the download carries on. */
+  headers?: Record<string, string>;
+  /** Desktop: subtitles that came with the stream (saved once the download has started). */
+  streamSubs?: { url: string; lang?: string }[];
+  /** Desktop: subtitles saved next to the video. */
+  subFiles?: SavedSubFile[];
+  /** Desktop: what a later subtitle search needs (the title's type, the episode's numbering). */
+  metaType?: string;
+  imdbSeason?: number;
+  imdbEpisode?: number;
+  /** Desktop: when it joined the queue (the one waiting longest starts first). */
+  queuedAt?: number;
 };
 
 /**
@@ -150,6 +196,7 @@ export function endBackgroundJob(key: string): void {
 let lastPersistSig = "";
 let lastPersistAt = 0;
 function persist(force = false) {
+  if (OTHER_WINDOW) return;
   // Everything a restart needs (where the file is, whether a subtitle search is done, whether
   // Retry can help, a fresh link): only the moving progress numbers wait for the 30 s mark.
   const sig = [...items.values()]
@@ -187,15 +234,25 @@ function hydrate() {
     if (!Array.isArray(arr)) return;
     for (const d of arr) {
       if (!d || typeof d.id !== "string" || typeof d.path !== "string") continue;
-      // Desktop downloads die with the app; Android's system downloader keeps going.
-      const status = d.status === "downloading" && !ANDROID ? "interrupted" : d.status;
+      // Android's system downloader keeps going. The desktop app's downloads stop with it: one
+      // that was running or waiting its turn carries on from its .part on this start (a paused
+      // one stays paused); elsewhere (the web) it can only be shown as interrupted.
+      const status = d.status === "downloading" && !ANDROID && !DESKTOP && !OTHER_WINDOW ? "interrupted" : d.status;
+      const requeue: Partial<DownloadItem> =
+        DESKTOP && d.status === "downloading"
+          ? d.paused
+            ? { code: "paused", note: "Paused", sec: 0 }
+            : { code: "queued", note: "Queued", sec: 0, error: null }
+          : {};
       // A placeholder clip an older version saved as finished: shown as what it is.
       const placeholder = status === "done" ? placeholderPatch(d, d.totalBytes ?? d.receivedBytes) : null;
       // A subtitle search interrupted by closing the app is "not searched yet": run it again.
       if (ANDROID && !placeholder && d.subsState === "searching" && d.status !== "error" && d.status !== "canceled") {
         interruptedSubSearches.push(d.id);
       }
-      items.set(d.id, { ...d, status, bytesPerSec: 0, subsState: d.subsState === "searching" ? null : d.subsState, ...placeholder });
+      // Desktop: a finished one searches again here; one still downloading does when it starts.
+      if (DESKTOP && !placeholder && d.subsState === "searching" && d.status === "done") interruptedSubSearches.push(d.id);
+      items.set(d.id, { ...d, status, ...requeue, bytesPerSec: 0, subsState: d.subsState === "searching" ? null : d.subsState, ...placeholder });
     }
     snapshot = [...items.values()].sort((a, b) => b.startedAt - a.startedAt);
   } catch {
@@ -350,6 +407,10 @@ function queueSubtitleSearch(id: string, meta: Meta, episode: PlayEpisode | unde
 /** Downloads page: search (again) for subtitles to save with a finished or running download. */
 export function fetchDownloadSubtitles(id: string): void {
   const d = items.get(id);
+  if (d && DESKTOP) {
+    if (d.subsState !== "searching") queueDesktopSubtitles(id);
+    return;
+  }
   if (!d || !ANDROID) return;
   const meta = { id: d.metaId, type: d.season != null ? "series" : "movie", name: d.title } as Meta;
   const episode = d.season != null && d.episode != null ? { season: d.season, episode: d.episode } : undefined;
@@ -372,8 +433,12 @@ export function refreshDownloads(): void {
   if ([...items.values()].some((d) => d.status === "downloading")) ensureAndroidPolling();
 }
 
-/** Android: pause a running download (it keeps what it has). */
+/** Android and desktop: pause a running download (it keeps what it has). */
 export function pauseDownload(id: string): void {
+  if (DESKTOP) {
+    pauseDesktop(id);
+    return;
+  }
   if (!ANDROID || !nativePause(id)) return;
   patch(id, { paused: true, note: "Paused", bytesPerSec: 0 });
 }
@@ -386,7 +451,7 @@ const relinking = new Set<string>();
 
 export async function relinkDownload(id: string): Promise<boolean> {
   const d = items.get(id);
-  if (!ANDROID || !d?.source || relinking.has(id)) return false;
+  if ((!ANDROID && !DESKTOP) || !d?.source || relinking.has(id)) return false;
   relinking.add(id);
   try {
     const [{ resolveStream }, { buildDebridClients }, { loadStoredSettings }] = await Promise.all([
@@ -400,7 +465,18 @@ export async function relinkDownload(id: string): Promise<boolean> {
     const timer = window.setTimeout(() => ac.abort(), 45_000);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const r = await resolveStream(d.source as any, debrids, ac.signal, true).finally(() => window.clearTimeout(timer));
-    if (!r.ok || !nativeRelink(id, r.data.url, r.data.headers)) return false;
+    if (!r.ok) return false;
+    if (DESKTOP) {
+      // The same file from a fresh link: it carries on from its .part (download.rs starts
+      // over by itself if the link now points at another file).
+      if (!items.has(id)) return false;
+      const headers = r.data.headers && Object.keys(r.data.headers).length > 0 ? r.data.headers : undefined;
+      relinking.delete(id);
+      patch(id, { url: r.data.url, headers });
+      queueDesktop(id);
+      return true;
+    }
+    if (!nativeRelink(id, r.data.url, r.data.headers)) return false;
     patch(id, { status: "downloading", paused: false, error: null, code: "queued", note: "Queued", retryable: true });
     ensureAndroidPolling();
     return true;
@@ -412,8 +488,13 @@ export async function relinkDownload(id: string): Promise<boolean> {
   }
 }
 
-/** Android: carry on with a paused download, or retry a failed one from where it stopped. */
+/** Android and desktop: carry on with a paused download, or retry a failed (or, on desktop,
+ *  interrupted) one from where it stopped. */
 export function resumeDownload(id: string): void {
+  if (DESKTOP) {
+    resumeDesktop(id);
+    return;
+  }
   if (!ANDROID) return;
   const d = items.get(id);
   // An expired or refused link: retrying the same URL can't work, ask the source again.
@@ -463,7 +544,8 @@ async function resolveDir(): Promise<string> {
 async function pathTaken(path: string): Promise<boolean> {
   for (const d of items.values()) if (d.path === path) return true;
   try {
-    return await exists(path);
+    // A .part left by a download that is gone would be carried on from: another name instead.
+    return (await exists(path)) || (DESKTOP && (await exists(`${path}.part`)));
   } catch {
     return false;
   }
@@ -524,7 +606,10 @@ export function androidDownloadIdFor(
 }
 
 export async function enqueueDownload(args: EnqueueArgs): Promise<string> {
-  const { meta, episode, streamLabel, url } = args;
+  const { meta, episode, streamLabel } = args;
+  // Desktop: the link itself and its headers (download.rs sends them), not the local stream
+  // proxy's address, which is gone after a restart and can't be carried on from.
+  const url = DESKTOP ? (args.rawUrl ?? args.url) : args.url;
   const dir = await resolveDir();
   const filename = buildDefaultFilename(meta, episode, url, streamLabel);
   const path = await uniquePath(
@@ -544,7 +629,7 @@ export async function enqueueDownload(args: EnqueueArgs): Promise<string> {
     streamLabel: streamLabel ?? null,
     url,
     path,
-    source: ANDROID ? args.source : undefined,
+    source: ANDROID || DESKTOP ? args.source : undefined,
     minBytes: downloadMinBytes(meta, episode),
     status: "downloading",
     receivedBytes: 0,
@@ -557,6 +642,17 @@ export async function enqueueDownload(args: EnqueueArgs): Promise<string> {
   // Android: the file lives with the app's own download engine from the start; saving the bare
   // file name first left an item that was never re-listed after a restart.
   if (ANDROID) item.path = `android:${id}`;
+  if (DESKTOP) {
+    // Waits its turn (at most MAX_PARALLEL at a time); subtitles are saved once it starts.
+    item.headers = args.headers && Object.keys(args.headers).length > 0 ? args.headers : undefined;
+    item.streamSubs = (args.subtitles ?? []).slice(0, 4).map((s) => ({ url: s.url, lang: s.lang }));
+    item.metaType = meta.type ? String(meta.type) : undefined;
+    item.imdbSeason = episode?.imdbSeason;
+    item.imdbEpisode = episode?.imdbEpisode;
+    item.code = "queued";
+    item.note = "Queued";
+    item.queuedAt = Date.now();
+  }
   items.set(id, item);
   speed.set(id, { bytes: 0, at: Date.now() });
   rebuild();
@@ -585,44 +681,13 @@ export async function enqueueDownload(args: EnqueueArgs): Promise<string> {
     return id;
   }
 
-  const handle = startDownload(id, url, path, (p) => {
-    const now = Date.now();
-    const s = speed.get(id);
-    let bps = 0;
-    if (s && now - s.at >= 500) {
-      bps = ((p.receivedBytes - s.bytes) / (now - s.at)) * 1000;
-      speed.set(id, { bytes: p.receivedBytes, at: now });
-    }
-    patch(id, {
-      receivedBytes: p.receivedBytes,
-      totalBytes: p.totalBytes,
-      ratio: p.ratio,
-      ...(bps > 0 ? { bytesPerSec: bps } : {}),
-    });
-  });
-  handles.set(id, handle);
-  handle.promise
-    .then(() => {
-      const d = items.get(id);
-      const placeholder = d ? placeholderPatch(d, d.totalBytes ?? d.receivedBytes) : null;
-      patch(id, placeholder ?? { status: "done", ratio: 1, bytesPerSec: 0 });
-    })
-    .catch((e: unknown) => {
-      if (e instanceof Error && e.name === "AbortError") {
-        patch(id, { status: "canceled", bytesPerSec: 0 });
-        return;
-      }
-      patch(id, { status: "error", error: e instanceof Error ? e.message : "Download failed", bytesPerSec: 0 });
-    })
-    .finally(() => {
-      handles.delete(id);
-      speed.delete(id);
-    });
+  if (DESKTOP) pumpDesktop();
+  else startRun(id);
   return id;
 }
 
 export function cancelDownload(id: string): void {
-  if (ANDROID) {
+  if (ANDROID || DESKTOP) {
     // Cancelling frees the space right away (pause keeps what's downloaded).
     removeDownload(id);
     return;
@@ -632,18 +697,29 @@ export function cancelDownload(id: string): void {
 
 export function removeDownload(id: string): void {
   const item = items.get(id);
-  handles.get(id)?.abort();
+  const handle = handles.get(id);
+  if (handle) stopReason.set(id, "remove");
+  handle?.abort();
   handles.delete(id);
   speed.delete(id);
+  clearRetry(id);
+  retries.delete(id);
   if (items.delete(id)) rebuild();
   if (ANDROID) {
     nativeDelete(id); // video + subtitles + folder, for good
     return;
   }
   if (item) {
-    void remove(item.path).catch(() => {});
-    void remove(`${item.path}.part`).catch(() => {});
+    const wipe = () => {
+      void remove(item.path).catch(() => {});
+      void remove(`${item.path}.part`).catch(() => {});
+      for (const s of item.subFiles ?? []) void remove(s.path).catch(() => {});
+    };
+    // Once the transfer has let go of its .part (Windows can't delete a file still open).
+    if (handle) void handle.promise.then(wipe, wipe);
+    else wipe();
   }
+  pumpDesktop();
 }
 
 export async function revealDownload(id: string): Promise<void> {
@@ -654,6 +730,373 @@ export async function revealDownload(id: string): Promise<void> {
   } catch {
     /* opener unavailable */
   }
+}
+
+// ---- Desktop: the download queue ----------------------------------------------------------
+// download.rs does the transfer; here the queue (MAX_PARALLEL at a time), pause / resume /
+// retry with the same id and path (so it carries on from <path>.part), a few automatic retries
+// when the connection drops, a fresh link when the old one expired, and the subtitles saved
+// next to the video.
+
+/** Why a run was stopped from here: its "canceled" answer means that, not a cancel. */
+const stopReason = new Map<string, "pause" | "remove">();
+/** Bytes a run started from (a retry that got further resets the automatic retries). */
+const runStart = new Map<string, number>();
+/** Automatic retries used since the download last made progress. */
+const retries = new Map<string, number>();
+const retryTimers = new Map<string, number>();
+/** Seconds before each automatic retry after a dropped connection or a server hiccup. */
+const RETRY_DELAYS_SEC = [10, 30, 60];
+/** The app is closing on the user's say-so: running downloads carry on next time. */
+let closing = false;
+
+function pumpDesktop(): void {
+  if (!DESKTOP) return;
+  let running = handles.size;
+  if (running >= MAX_PARALLEL) return;
+  const waiting = [...items.values()]
+    .filter((d) => d.status === "downloading" && !d.paused && d.code === "queued" && !handles.has(d.id) && !relinking.has(d.id))
+    .sort((a, b) => (a.queuedAt ?? a.startedAt) - (b.queuedAt ?? b.startedAt));
+  for (const d of waiting) {
+    if (running >= MAX_PARALLEL) break;
+    running++;
+    startRun(d.id);
+  }
+}
+
+/** Desktop and the web: start (or carry on with) one download now. */
+function startRun(id: string): void {
+  if (OTHER_WINDOW) return;
+  const d = items.get(id);
+  if (!d || handles.has(id)) return;
+  const from = d.receivedBytes;
+  runStart.set(id, from);
+  items.set(id, { ...d, status: "downloading", paused: false, code: null, note: null, error: null, sec: 0, bytesPerSec: 0 });
+  rebuild();
+  speed.set(id, { bytes: from, at: Date.now() });
+  const handle = startDownload(id, d.url, d.path, (p) => onRunProgress(id, p), {
+    headers: d.headers,
+    minBytes: d.minBytes,
+    expectTotal: from > 0 ? d.totalBytes : null,
+  });
+  handles.set(id, handle);
+  // Its subtitles are saved once it runs (download.rs only writes next to a download it knows).
+  if (DESKTOP && d.subsState == null) queueDesktopSubtitles(id);
+  handle.promise
+    .then(() => onRunDone(id))
+    .catch((e: unknown) => onRunFailed(id, e))
+    .finally(() => {
+      if (handles.get(id) === handle) handles.delete(id);
+      speed.delete(id);
+      runStart.delete(id);
+      pumpDesktop();
+    });
+}
+
+function onRunProgress(id: string, p: DownloadProgress): void {
+  const now = Date.now();
+  const s = speed.get(id);
+  let bps = 0;
+  if (s && now - s.at >= 500) {
+    bps = ((p.receivedBytes - s.bytes) / (now - s.at)) * 1000;
+    speed.set(id, { bytes: p.receivedBytes, at: now });
+  }
+  patch(id, {
+    receivedBytes: p.receivedBytes,
+    totalBytes: p.totalBytes,
+    ratio: p.ratio,
+    ...(bps > 0 ? { bytesPerSec: bps } : {}),
+  });
+}
+
+function onRunDone(id: string): void {
+  stopReason.delete(id);
+  retries.delete(id);
+  const d = items.get(id);
+  const placeholder = d ? placeholderPatch(d, d.totalBytes ?? d.receivedBytes) : null;
+  patch(id, placeholder ?? { status: "done", ratio: 1, bytesPerSec: 0, code: null, note: null, paused: false, error: null, sec: 0 });
+}
+
+function onRunFailed(id: string, e: unknown): void {
+  const why = stopReason.get(id);
+  stopReason.delete(id);
+  const cur = items.get(id);
+  if (!cur) return;
+  if (e instanceof Error && e.name === "AbortError") {
+    // Paused (already shown), or the app is closing (it carries on next time).
+    if (why === "pause" || closing) return;
+    if (DESKTOP) {
+      // Stopped by something else: what it has stays, and Resume carries on.
+      patch(id, { paused: true, code: "paused", note: "Paused", bytesPerSec: 0 });
+      return;
+    }
+    patch(id, { status: "canceled", bytesPerSec: 0 });
+    return;
+  }
+  const err = e as DownloadError;
+  const message = err instanceof Error && err.message ? err.message : "Download failed";
+  if (!DESKTOP) {
+    patch(id, { status: "error", error: message, bytesPerSec: 0 });
+    return;
+  }
+  const code = err.code ?? "failed";
+  const http = err.http ?? 0;
+  const base: Partial<DownloadItem> = { bytesPerSec: 0, sec: 0, paused: false, note: null };
+  if (code === "placeholder") {
+    patch(id, { ...base, status: "error", code, error: PLACEHOLDER_ERROR, retryable: false, http: 0 });
+    return;
+  }
+  // A dropped connection or a server hiccup: tried again by itself a few times (as the Android
+  // app does); a run that got further starts the count over.
+  if (cur.receivedBytes > (runStart.get(id) ?? 0) + 1024 * 1024) retries.delete(id);
+  if (code === "network" || code === "server" || code === "timeout") {
+    const n = retries.get(id) ?? 0;
+    if (n < RETRY_DELAYS_SEC.length) {
+      retries.set(id, n + 1);
+      scheduleRetry(id, RETRY_DELAYS_SEC[n]);
+      return;
+    }
+  }
+  // An expired or refused link: ask its source for a fresh one, once, by itself (a season's
+  // links are all fetched up front and the later ones often expire before their turn).
+  if ((code === "expired" || code === "refused") && cur.source && !cur.autoRelinked) {
+    patch(id, { ...base, status: "downloading", code: "relinking", note: "Getting a fresh link…", error: null, autoRelinked: true });
+    void relinkDownload(id).then((ok) => {
+      if (!ok) patch(id, { ...base, status: "error", code, http, error: message, retryable: true });
+    });
+    return;
+  }
+  patch(id, { ...base, status: "error", code, http, error: message, retryable: true });
+}
+
+function scheduleRetry(id: string, sec: number): void {
+  clearRetry(id);
+  let left = sec;
+  patch(id, { status: "downloading", code: "retry_in", note: null, sec: left, bytesPerSec: 0, error: null, paused: false });
+  const timer = window.setInterval(() => {
+    const cur = items.get(id);
+    if (!cur || cur.status !== "downloading" || cur.paused || cur.code !== "retry_in") {
+      clearRetry(id);
+      return;
+    }
+    left -= 1;
+    if (left > 0) {
+      patch(id, { sec: left });
+      return;
+    }
+    clearRetry(id);
+    patch(id, { code: "queued", note: "Queued", sec: 0, queuedAt: Date.now() });
+    pumpDesktop();
+  }, 1000);
+  retryTimers.set(id, timer);
+}
+
+function clearRetry(id: string): void {
+  const timer = retryTimers.get(id);
+  if (timer != null) window.clearInterval(timer);
+  retryTimers.delete(id);
+}
+
+/** Desktop: back in the queue; it carries on from its .part when its turn comes. */
+function queueDesktop(id: string, extra: Partial<DownloadItem> = {}): void {
+  patch(id, {
+    status: "downloading",
+    paused: false,
+    error: null,
+    code: "queued",
+    note: "Queued",
+    sec: 0,
+    bytesPerSec: 0,
+    retryable: true,
+    queuedAt: Date.now(),
+    ...extra,
+  });
+  pumpDesktop();
+}
+
+function pauseDesktop(id: string): void {
+  const d = items.get(id);
+  if (!d || d.status !== "downloading" || d.paused || relinking.has(id)) return;
+  clearRetry(id);
+  const handle = handles.get(id);
+  if (handle) {
+    // download.rs stops and keeps what it has in the .part.
+    stopReason.set(id, "pause");
+    handle.abort();
+  }
+  patch(id, { paused: true, code: "paused", note: "Paused", bytesPerSec: 0, sec: 0 });
+}
+
+function resumeDesktop(id: string): void {
+  const d = items.get(id);
+  if (!d || d.status === "done" || relinking.has(id)) return;
+  clearRetry(id);
+  retries.delete(id);
+  // An expired or refused link: retrying the same address can't work, ask the source again.
+  if (d.status === "error" && (d.code === "expired" || d.code === "refused") && d.source) {
+    patch(id, { status: "downloading", paused: false, code: "relinking", note: "Getting a fresh link…", error: null, autoRelinked: true, bytesPerSec: 0 });
+    void relinkDownload(id).then((ok) => {
+      // No fresh link: the old one once more (it may work again).
+      if (!ok && items.has(id)) queueDesktop(id);
+    });
+    return;
+  }
+  queueDesktop(id, { autoRelinked: false });
+}
+
+// ---- Desktop: subtitles saved next to the video --------------------------------------------
+// The same ones the Android app saves (the stream's own and the best per preferred language),
+// written as "<video>.<lang>.<srt|vtt|ass>" so mpv loads them with the file by itself.
+
+function queueDesktopSubtitles(id: string): void {
+  if (!items.has(id)) return;
+  patch(id, { subsState: "searching" });
+  subsQueue = subsQueue.then(async () => {
+    try {
+      const d = items.get(id);
+      if (!d) return;
+      const meta = { id: d.metaId, type: d.metaType ?? (d.season != null ? "series" : "movie"), name: d.title } as Meta;
+      const episode: PlayEpisode | undefined =
+        d.season != null && d.episode != null
+          ? { season: d.season, episode: d.episode, imdbSeason: d.imdbSeason, imdbEpisode: d.imdbEpisode }
+          : undefined;
+      const found = await Promise.race([
+        gatherDownloadSubtitles(meta, episode),
+        new Promise<{ url: string; lang?: string; label?: string }[]>((r) => window.setTimeout(() => r([]), 90_000)),
+      ]).catch(() => []);
+      await saveDesktopSubtitles(id, [...(d.streamSubs ?? []), ...found]);
+    } catch (e) {
+      console.warn("[downloads] subtitle search failed", e);
+    } finally {
+      patch(id, { subsState: "done" });
+    }
+  });
+}
+
+async function saveDesktopSubtitles(id: string, subs: { url: string; lang?: string; label?: string }[]): Promise<void> {
+  for (const s of subs) {
+    const cur = items.get(id);
+    if (!cur) return;
+    // A placeholder that was thrown away: there is no video to put them next to.
+    if (cur.status === "error" && cur.code === "placeholder") return;
+    const have = cur.subFiles ?? [];
+    if (have.length >= 10) return;
+    if (!s.url || have.some((f) => f.src === s.url)) continue;
+    try {
+      const saved = await invoke<{ path: string; autoLoad: boolean }>("download_save_subtitle", {
+        url: s.url,
+        video: cur.path,
+        lang: normalizeLang(s.lang) || null,
+      });
+      const now = items.get(id);
+      if (!now) {
+        // Deleted while it was being saved.
+        void remove(saved.path).catch(() => {});
+        return;
+      }
+      const subFiles = [...(now.subFiles ?? []), { path: saved.path, src: s.url, lang: s.lang, label: s.label, autoLoad: saved.autoLoad }];
+      patch(id, { subFiles, subsCount: subFiles.length });
+    } catch (e) {
+      console.warn("[downloads] couldn't save a subtitle", e);
+    }
+  }
+}
+
+// ---- Desktop: playing a saved download -----------------------------------------------------
+
+/**
+ * Desktop: how a saved download plays: its file, plus the saved subtitles mpv doesn't pick up by
+ * itself (the first one per language it loads from next to the video on its own). `meta` and
+ * `episode` are the title's own when known (from its page), else rebuilt from the download.
+ */
+export function desktopPlayerSrc(d: DownloadItem, meta?: Meta, episode?: PlayEpisode): PlayerSrc {
+  const extra = (d.subFiles ?? []).filter((s) => !s.autoLoad).map((s) => ({ url: s.path, lang: s.lang, label: s.label }));
+  return {
+    meta:
+      meta ??
+      ({
+        id: d.metaId,
+        type: d.metaType ?? (d.season != null ? "series" : "movie"),
+        name: d.title,
+        poster: d.poster ?? undefined,
+      } as Meta),
+    episode: episode ?? (d.season != null && d.episode != null ? { season: d.season, episode: d.episode } : undefined),
+    url: d.path,
+    title: d.title,
+    subtitle: d.subtitle ?? undefined,
+    subtitles: extra.length > 0 ? extra : undefined,
+    notWebReady: true,
+  };
+}
+
+/** Desktop: the newest finished download of this title (or episode) whose file is on disk. */
+function savedDesktopCopy(metaId: string, season?: number | null, episode?: number | null): DownloadItem | null {
+  if (!DESKTOP) return null;
+  let best: DownloadItem | null = null;
+  for (const d of items.values()) {
+    if (d.status !== "done" || d.metaId !== metaId || d.path.startsWith("android:")) continue;
+    if ((season ?? null) !== d.season || (episode ?? null) !== d.episode) continue;
+    if (!best || d.startedAt > best.startedAt) best = d;
+  }
+  return best;
+}
+
+registerSavedCopyLookup((meta, episode) => {
+  const d = savedDesktopCopy(meta.id, episode?.season, episode?.episode);
+  if (!d) return null;
+  return exists(d.path).then(
+    (ok) => (ok ? desktopPlayerSrc(d, meta, episode) : null),
+    () => null,
+  );
+});
+
+// ---- Desktop: closing the window while downloads run ---------------------------------------
+// download.rs holds the close and asks here: keep downloading in the tray, stop and close (they
+// carry on from their .part next time), or stay.
+
+async function askBeforeClosing(count: number): Promise<void> {
+  await invoke("download_close_prompt_seen").catch(() => {});
+  let choice: "background" | "close" | "stay" = "stay";
+  try {
+    const { message } = await import("@tauri-apps/plugin-dialog");
+    const keep = t("Keep downloading in the background");
+    const close = t("Close anyway");
+    const cancel = t("Cancel");
+    const answer = await message(
+      count === 1
+        ? t("A download is still running. If you close Harbor now it stops, and it carries on from where it stopped the next time you open Harbor.")
+        : t("{count} downloads are still running. If you close Harbor now they stop, and they carry on from where they stopped the next time you open Harbor.", { count }),
+      { title: t("Downloads in progress"), kind: "warning", buttons: { yes: keep, no: close, cancel } },
+    );
+    if (answer === keep || answer === "Yes") choice = "background";
+    else if (answer === close || answer === "No") choice = "close";
+  } catch (e) {
+    console.warn("[downloads] close prompt failed", e);
+  }
+  if (choice === "close") {
+    closing = true;
+    persist(true);
+  }
+  await invoke("download_close_answer", { choice }).catch(() => {});
+}
+
+if (DESKTOP) {
+  void import("@tauri-apps/api/event")
+    .then(({ listen }) =>
+      listen<{ count?: number }>("harbor://downloads-close-prompt", (e) => {
+        void askBeforeClosing(Math.max(1, e.payload?.count ?? 1));
+      }),
+    )
+    .catch(() => {});
+  // Downloads cut off by the app closing carry on (after start-up), as do the subtitle searches
+  // and the "Download season" queues that were still running.
+  window.setTimeout(() => {
+    pumpDesktop();
+    for (const id of interruptedSubSearches) fetchDownloadSubtitles(id);
+  }, 3000);
+  window.setTimeout(() => {
+    void import("./season-download").then((m) => m.resumeSavedSeasonJobs()).catch(() => {});
+  }, 8000);
 }
 
 function subscribe(listener: () => void): () => void {

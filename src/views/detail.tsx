@@ -609,7 +609,7 @@ export function DetailView({
   const smartPlay = useCallback(async (forcePicker = false) => {
     if (inSession) claimHost(true);
     if (!isSeries) {
-      openPicker(playMeta, undefined, { autoPlay: !forcePicker && settings.instantPlay, resume: !forcePicker && settings.instantPlay });
+      openPicker(playMeta, undefined, { autoPlay: !forcePicker && settings.instantPlay, resume: !forcePicker && settings.instantPlay, noSavedCopy: forcePicker });
       return;
     }
     if (isAnime) {
@@ -632,18 +632,18 @@ export function DetailView({
             imdbSeason: wantedEp.imdbSeason,
             imdbEpisode: wantedEp.imdbEpisode,
           },
-          { autoPlay: !forcePicker && settings.instantPlay, resume: !forcePicker && settings.instantPlay },
+          { autoPlay: !forcePicker && settings.instantPlay, resume: !forcePicker && settings.instantPlay, noSavedCopy: forcePicker },
         );
         return;
       }
-      openPicker(playMeta, undefined, { autoPlay: !forcePicker && settings.instantPlay, resume: !forcePicker && settings.instantPlay });
+      openPicker(playMeta, undefined, { autoPlay: !forcePicker && settings.instantPlay, resume: !forcePicker && settings.instantPlay, noSavedCopy: forcePicker });
       return;
     }
     if (lastPlay) {
       openPicker(
         playMeta,
         { season: lastPlay.season, episode: lastPlay.episode },
-        { autoPlay: !forcePicker && settings.instantPlay, resume: !forcePicker && settings.instantPlay },
+        { autoPlay: !forcePicker && settings.instantPlay, resume: !forcePicker && settings.instantPlay, noSavedCopy: forcePicker },
       );
       return;
     }
@@ -667,14 +667,14 @@ export function DetailView({
             season >= 1 &&
             episode >= 1
           ) {
-            openPicker(playMeta, { season, episode }, { autoPlay: !forcePicker && settings.instantPlay, resume: !forcePicker && settings.instantPlay });
+            openPicker(playMeta, { season, episode }, { autoPlay: !forcePicker && settings.instantPlay, resume: !forcePicker && settings.instantPlay, noSavedCopy: forcePicker });
             return;
           }
         }
         if (item) break;
       }
     }
-    openPicker(playMeta, { season: 1, episode: 1 }, { autoPlay: !forcePicker && settings.instantPlay, resume: !forcePicker && settings.instantPlay });
+    openPicker(playMeta, { season: 1, episode: 1 }, { autoPlay: !forcePicker && settings.instantPlay, resume: !forcePicker && settings.instantPlay, noSavedCopy: forcePicker });
   }, [isSeries, isAnime, animeEpisodes, lastPlay, openPicker, playMeta, settings.instantPlay, inSession, claimHost, authKey, meta.id, detail?.imdbId]);
   const smartPlayLabel = inSession && !liveContext
     ? t("Play Together")

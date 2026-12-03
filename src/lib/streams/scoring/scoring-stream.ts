@@ -202,7 +202,7 @@ export function scoreStream(
     reasons.push(trustedAddonBoost);
   }
 
-  const playabilityDelta = playabilityPenalty(s);
+  const playabilityDelta = playabilityPenalty(s, opts);
   if (playabilityDelta < 0) {
     score += playabilityDelta;
     reasons.push({ signal: "webview2-unfriendly", delta: playabilityDelta });

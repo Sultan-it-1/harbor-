@@ -9,6 +9,12 @@ export type ScoreOptions = {
   runtimeMinutes?: number;
   inTheaters?: boolean;
   preferSingleAudioTrack?: boolean;
+  /**
+   * The player the pick is for decodes every audio codec (DTS, DTS-HD MA, TrueHD): the Android
+   * app (ExoPlayer with FFmpeg audio) and the desktop app's mpv engine. Off for the HTML5 player
+   * and the web build, where those sources play without sound and are marked down.
+   */
+  decodesAllAudio?: boolean;
   preferAddonId?: string;
   preferredReleaseGroup?: string;
   respectAddonOrder?: boolean;

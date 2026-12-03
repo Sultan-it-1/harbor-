@@ -6,6 +6,7 @@ import type { StreamingService } from "./settings";
 import { useTogether } from "./together/provider";
 import type { SportsGame } from "./sports/espn";
 import { getWindowFullscreen, suppressFullscreenExitOnce } from "./fullscreen-state";
+import { savedCopyFor } from "./download/saved-copy";
 export type View = "home" | "settings" | "anime" | "discover" | "addons" | "calendar" | "movies" | "shows" | "library" | "live" | "vod" | "downloads";
 
 export type PlayEpisode = {
@@ -155,7 +156,7 @@ type ViewValue = {
   openPicker: (
     meta: Meta,
     episode?: PlayEpisode,
-    opts?: { autoPlay?: boolean; attempt?: number; intent?: "play" | "download"; resume?: boolean },
+    opts?: PickerOpts,
   ) => void;
   player: PlayerSrc | null;
   openPlayer: (src: PlayerSrc) => void;
@@ -187,6 +188,41 @@ function pushFrame(cur: Frame[], next: Frame): Frame[] {
   const out = [...cur, next];
   if (out.length <= STACK_MAX) return out;
   return [out[0], ...out.slice(out.length - STACK_MAX + 1)];
+}
+
+type PickerOpts = {
+  autoPlay?: boolean;
+  attempt?: number;
+  intent?: "play" | "download";
+  resume?: boolean;
+  /** Open the source picker even when the title is saved in Downloads (choosing a source by
+   *  hand, or a retry after the saved file failed to play). */
+  noSavedCopy?: boolean;
+};
+
+function withPickerFrame(cur: Frame[], m: Meta, ep: PlayEpisode | undefined, opts: PickerOpts | undefined): Frame[] {
+  const t = cur[cur.length - 1];
+  // Same title, same episode, same attempt: already on top. Another episode of the same
+  // title is a different picker and must open.
+  if (
+    t.kind === "picker" &&
+    t.meta.id === m.id &&
+    (t.episode?.season ?? null) === (ep?.season ?? null) &&
+    (t.episode?.episode ?? null) === (ep?.episode ?? null) &&
+    (t.attempt ?? 0) === (opts?.attempt ?? 0) &&
+    (t.intent ?? "play") === (opts?.intent ?? "play")
+  ) {
+    return cur;
+  }
+  return pushFrame(cur, {
+    kind: "picker",
+    meta: m,
+    episode: ep,
+    autoPlay: opts?.autoPlay,
+    attempt: opts?.attempt,
+    intent: opts?.intent,
+    resume: opts?.resume,
+  });
 }
 
 function frameKey(f: Frame): string {
@@ -698,33 +734,42 @@ export function ViewProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const savedLookupRef = useRef<string | null>(null);
   const openPicker = useCallback(
-    (m: Meta, ep?: PlayEpisode, opts?: { autoPlay?: boolean; attempt?: number; intent?: "play" | "download"; resume?: boolean }) => {
+    (m: Meta, ep?: PlayEpisode, opts?: PickerOpts) => {
       if (opts?.autoPlay && getWindowFullscreen()) suppressFullscreenExitOnce();
-      setStack((cur) => {
-        const t = cur[cur.length - 1];
-        // Same title, same episode, same attempt: already on top. Another episode of the same
-        // title is a different picker and must open.
-        if (
-          t.kind === "picker" &&
-          t.meta.id === m.id &&
-          (t.episode?.season ?? null) === (ep?.season ?? null) &&
-          (t.episode?.episode ?? null) === (ep?.episode ?? null) &&
-          (t.attempt ?? 0) === (opts?.attempt ?? 0) &&
-          (t.intent ?? "play") === (opts?.intent ?? "play")
-        ) {
-          return cur;
-        }
-        return pushFrame(cur, {
-          kind: "picker",
-          meta: m,
-          episode: ep,
-          autoPlay: opts?.autoPlay,
-          attempt: opts?.attempt,
-          intent: opts?.intent,
-          resume: opts?.resume,
+      // Desktop: a title or episode saved in Downloads plays from the disk instead of opening the
+      // source picker (a retry after a failed start, a download request and a watch party still
+      // get the picker). savedCopyFor is null at once when there is nothing saved (and always on
+      // Android and the web), so those open the picker right away as before.
+      const saved =
+        (opts?.intent ?? "play") === "play" &&
+        !opts?.attempt &&
+        !opts?.noSavedCopy &&
+        togetherRef.current.snapshot.state !== "joined"
+          ? savedCopyFor(m, ep)
+          : null;
+      if (!saved) {
+        setStack((cur) => withPickerFrame(cur, m, ep, opts));
+        return;
+      }
+      // A second click (a double-click, Enter pressed twice) while the first is still looking
+      // for the file: the first one opens it.
+      const key = `${m.id}:${ep?.season ?? ""}:${ep?.episode ?? ""}`;
+      if (savedLookupRef.current === key) return;
+      savedLookupRef.current = key;
+      void saved
+        .catch(() => null)
+        .then((src) => {
+          if (savedLookupRef.current === key) savedLookupRef.current = null;
+          setStack((cur) => {
+            if (!src) return withPickerFrame(cur, m, ep, opts);
+            const top = cur[cur.length - 1];
+            // That file is already playing on top: nothing more to open.
+            if (top.kind === "player" && top.src.url === src.url) return cur;
+            return pushFrame(cur, { kind: "player", src });
+          });
         });
-      });
     },
     [],
   );

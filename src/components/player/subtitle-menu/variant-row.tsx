@@ -11,6 +11,7 @@ export function VariantRow({
   onPick,
   disabled,
   note,
+  hint,
 }: {
   track: TrackInfo;
   selected: boolean;
@@ -19,6 +20,8 @@ export function VariantRow({
   disabled?: boolean;
   /** A short tag such as "Second subtitle". */
   note?: string;
+  /** Shown on hover (why the row can't be picked, for one). */
+  hint?: string;
 }) {
   const tr = useT();
   const imported = useImportedSubs();
@@ -40,6 +43,7 @@ export function VariantRow({
     <button
       onClick={onPick}
       disabled={disabled}
+      title={hint}
       className={`flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-start transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
         selected
           ? "bg-elevated ring-1 ring-edge"

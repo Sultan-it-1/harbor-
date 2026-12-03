@@ -236,28 +236,79 @@ fn find(p: Player) -> Option<PathBuf> {
         .find(|c| usable(c))
 }
 
+/// The picture-in-picture window (its label in pip.rs).
+const PIP_LABEL: &str = "harbor-pip";
+
+/// Whether a request to start another program may come from this window and page: only
+/// Harbor's own pages in the windows that play video (the main window, the controls drawn over
+/// the HDR picture, picture-in-picture). Not the in-app browser, which shows other sites, and
+/// not a window that went to a web address.
+fn allowed_caller(label: &str, page: Option<&url::Url>) -> bool {
+    let window_ok = label == "main" || label == crate::hdr_overlay::HDR_OVERLAY_LABEL || label == PIP_LABEL;
+    let Some(page) = page else {
+        return false;
+    };
+    let page_ok = match (page.scheme(), page.host_str()) {
+        // The built app: tauri://localhost on macOS and Linux, http(s)://tauri.localhost on Windows.
+        ("tauri", Some("localhost")) => true,
+        ("http" | "https", Some("tauri.localhost")) => true,
+        // `tauri dev` serves the pages from the dev server.
+        ("http", Some("localhost" | "127.0.0.1")) => cfg!(debug_assertions),
+        _ => false,
+    };
+    window_ok && page_ok
+}
+
+fn check_caller(webview: &tauri::Webview) -> Result<(), String> {
+    // Read back as text, so it doesn't matter which copy of the url crate Tauri's type is from.
+    let page = webview.url().ok().and_then(|u| url::Url::parse(u.as_str()).ok());
+    if allowed_caller(webview.label(), page.as_ref()) {
+        Ok(())
+    } else {
+        Err(format!("not allowed from the {} window", webview.label()))
+    }
+}
+
 #[derive(Serialize)]
 pub struct ExternalPlayer {
     id: &'static str,
     name: &'static str,
     path: String,
+    /// "system" only: whether the system's default app can be given a network stream.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    streams: Option<bool>,
 }
 
-/// The supported players that are installed, in menu order. The system's default app is not
-/// in the list: the page always offers it.
+/// The supported players that are installed, in menu order. On Windows the system's default
+/// app comes last, saying whether it can open a stream; elsewhere it is not in the list and
+/// the page always offers it.
 #[tauri::command]
-pub async fn external_players_list() -> Result<Vec<ExternalPlayer>, String> {
+pub async fn external_players_list(webview: tauri::Webview) -> Result<Vec<ExternalPlayer>, String> {
+    check_caller(&webview)?;
     tauri::async_runtime::spawn_blocking(|| {
-        PLAYERS
+        #[allow(unused_mut)]
+        let mut list: Vec<ExternalPlayer> = PLAYERS
             .iter()
             .filter_map(|&p| {
                 find(p).map(|path| ExternalPlayer {
                     id: p.id(),
                     name: p.name(),
                     path: path.to_string_lossy().into_owned(),
+                    streams: None,
                 })
             })
-            .collect()
+            .collect();
+        #[cfg(windows)]
+        {
+            // No path: for a file Windows picks the app by that file's own type.
+            list.push(ExternalPlayer {
+                id: "system",
+                name: "",
+                path: String::new(),
+                streams: Some(default_video_app(None).is_some()),
+            });
+        }
+        list
     })
     .await
     .map_err(|e| e.to_string())
@@ -285,15 +336,62 @@ enum Target {
 /// Network addresses a player may get. Anything else (javascript:, magnet:, ...) is refused.
 const URL_SCHEMES: &[&str] = &["http", "https", "rtmp", "rtmps", "rtsp", "rtp", "udp", "mms", "mmsh", "srt"];
 
-fn parse_target(input: &str) -> Result<Target, String> {
+/// Video and audio file types. The system's default app is only given a local file of one of
+/// these types: for anything else (a program, a script, a shortcut, an .hta page) the default
+/// app would run it.
+const MEDIA_EXTENSIONS: &[&str] = &[
+    "mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mts", "wmv", "flv", "mpg", "mpeg", "ogv", "3gp",
+    "mka", "mp3", "flac", "m4a", "aac", "opus", "wav", "ogg",
+];
+
+fn has_media_extension(p: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        // "a.hta:x.mkv" is a hidden stream inside a.hta, not a video file.
+        if p.file_name().is_some_and(|n| n.to_string_lossy().contains(':')) {
+            return false;
+        }
+    }
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| MEDIA_EXTENSIONS.iter().any(|m| e.eq_ignore_ascii_case(m)))
+}
+
+/// A path on another computer: a network share ("\\server\share\...") or a WebDAV folder
+/// ("\\host@SSL\DavWWWRoot\..."). Even looking at one reaches out to that computer.
+fn looks_remote(p: &Path) -> bool {
+    let s = p.as_os_str().to_string_lossy();
+    let lower = s.to_ascii_lowercase();
+    s.starts_with(r"\\") || s.starts_with("//") || lower.contains("@ssl") || lower.contains("davwwwroot")
+}
+
+/// Whether a local file may be handed on. The system's default app only gets video and audio
+/// files. A player only gets the path as an argument and never runs it, so it may have any
+/// file on this computer, but nothing other than video or audio from another computer.
+/// Checked before the file is looked at.
+fn check_file(p: &Path, for_system: bool) -> Result<(), String> {
+    if has_media_extension(p) {
+        return Ok(());
+    }
+    if for_system || looks_remote(p) {
+        return Err(format!("not a video or audio file: {}", p.display()));
+    }
+    Ok(())
+}
+
+/// `for_system`: the address is for the system's default app rather than a player.
+fn parse_target(input: &str, for_system: bool) -> Result<Target, String> {
     let s = input.trim();
     if s.is_empty() {
         return Err("nothing is playing".into());
     }
-    let file = |p: PathBuf| {
+    let file = |raw: PathBuf| -> Result<Target, String> {
         // Rebuilt from its parts, so "C:/a/b.mkv" becomes "C:\a\b.mkv" on Windows: not every
         // player there takes forward slashes.
-        let p: PathBuf = p.components().collect();
+        let p: PathBuf = raw.components().collect();
+        // Both as given and rebuilt: rebuilding can turn "//server/x" into "/server/x".
+        check_file(&raw, for_system)?;
+        check_file(&p, for_system)?;
         if p.exists() {
             Ok(Target::File(p))
         } else {
@@ -313,11 +411,24 @@ fn parse_target(input: &str) -> Result<Target, String> {
     if as_path.is_absolute() {
         return file(as_path.to_path_buf());
     }
+    match stream_url_check(s) {
+        Ok(()) => Ok(Target::Url(s.to_string())),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether a stream address can be handed to a player as it is: a URL with one of the schemes
+/// players open, nothing a URL parser would quietly drop, so nothing a player could read as one
+/// of its own options ("--config=...") or a file.
+fn stream_url_check(s: &str) -> Result<(), String> {
+    if s.chars().any(|c| c.is_control()) {
+        return Err("not a stream address".into());
+    }
     let parsed = url::Url::parse(s).map_err(|_| "not a stream address".to_string())?;
     if !URL_SCHEMES.contains(&parsed.scheme()) {
         return Err(format!("can't open {} addresses", parsed.scheme()));
     }
-    Ok(Target::Url(s.to_string()))
+    Ok(())
 }
 
 /// A title for the player's window, without characters that don't belong in one.
@@ -353,7 +464,9 @@ fn clean_headers(headers: impl IntoIterator<Item = (String, String)>) -> Vec<(St
 ///
 /// A stream behind Harbor's local proxy is opened at its source when the player can send the
 /// headers the proxy adds, so it keeps playing after Harbor closes. When the player can't send
-/// them, it goes through the proxy, which adds them for it (that needs Harbor running).
+/// them, it goes through the proxy, which adds them for it (that needs Harbor running). It gets
+/// a local address of its own rather than the one Harbor's player uses, which Harbor drops when
+/// it moves on to another video.
 async fn pick_address(
     url: String,
     page_headers: HashMap<String, String>,
@@ -361,6 +474,10 @@ async fn pick_address(
     proxy: &ProxyState,
 ) -> (String, Vec<(String, String)>) {
     let (source, proxy_headers, proxied) = match proxy.upstream_of(&url).await {
+        // The address an addon gave, which Harbor's proxy fetches: handed to a player only when
+        // it passes the same check as the page's own address; otherwise the player gets the
+        // proxy's address.
+        Some((up, _)) if stream_url_check(&up).is_err() => return (url, Vec::new()),
         Some((up, h)) => (up, h, true),
         None => (url.clone(), HashMap::new(), false),
     };
@@ -368,14 +485,188 @@ async fn pick_address(
     if headers.iter().all(|(k, _)| sends(k)) {
         return (source, headers);
     }
-    if proxied {
-        return (url, Vec::new());
-    }
     match proxy.local_address(&source, headers.iter().cloned().collect()).await {
         Some(local) => (local, Vec::new()),
+        // Can't happen (the address came from the proxy, so it is running), but the page's
+        // address still works while Harbor plays it.
+        None if proxied => (url, Vec::new()),
         // No proxy: the player gets what it can send and may still manage without the rest.
         None => (source, headers.into_iter().filter(|(k, _)| sends(k)).collect()),
     }
+}
+
+/// Video types for which Windows is asked which app plays them, when a stream's address ends
+/// in one. Types that are also something else to Windows are left out (".ts" and ".mts" are
+/// TypeScript to a code editor).
+#[cfg_attr(not(windows), allow(dead_code))]
+const STREAM_VIDEO_EXTENSIONS: &[&str] = &[
+    "mkv", "mp4", "m4v", "avi", "mov", "webm", "wmv", "flv", "mpg", "mpeg", "ogv", "3gp", "m2ts",
+];
+
+/// The video type a stream's address names in its path ("…/Movie.2024.mkv?token=…" is "mkv").
+#[cfg_attr(not(windows), allow(dead_code))]
+fn url_video_extension(address: &str) -> Option<String> {
+    let parsed = url::Url::parse(address).ok()?;
+    let name = parsed.path_segments()?.next_back()?;
+    let (_, ext) = name.rsplit_once('.')?;
+    let ext = ext.to_ascii_lowercase();
+    STREAM_VIDEO_EXTENSIONS.contains(&ext.as_str()).then_some(ext)
+}
+
+/// Whether a program Windows opens video files with can be given a stream's address: an .exe
+/// that isn't a web browser (which can't play MKV, HEVC or AC3 sound), one of Windows' own
+/// helpers, or a Store app (Windows doesn't let those be started from their program file).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn stream_capable_program(exe: &Path) -> bool {
+    const NOT_PLAYERS: &[&str] = &[
+        "msedge.exe", "chrome.exe", "chromium.exe", "firefox.exe", "brave.exe", "opera.exe",
+        "vivaldi.exe", "iexplore.exe", "browser.exe", "waterfox.exe", "librewolf.exe", "arc.exe",
+        "openwith.exe", "rundll32.exe", "explorer.exe", "dllhost.exe", "applicationframehost.exe",
+        "wwahost.exe", "launchwinapp.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe",
+        "cscript.exe", "mshta.exe",
+    ];
+    // Taken apart as text, so it reads a Windows path the same way everywhere.
+    let full = exe.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+    let mut parts = full.rsplit('\\');
+    let name = parts.next().unwrap_or_default();
+    let folder = parts.next().unwrap_or_default();
+    if !name.ends_with(".exe") || NOT_PLAYERS.contains(&name) {
+        return false;
+    }
+    // Opera starts from a "launcher.exe" in its own folder.
+    let opera = name == "launcher.exe" && folder.starts_with("opera");
+    !opera && !full.contains(r"\windowsapps\")
+}
+
+/// COM set up on this thread while this lives, as the `open` crate does before it asks the
+/// shell anything: Windows' file type lookups can go through COM.
+#[cfg(windows)]
+struct ComOnThisThread(bool);
+
+#[cfg(windows)]
+mod com {
+    #[link(name = "ole32")]
+    extern "system" {
+        pub fn CoInitialize(reserved: *const core::ffi::c_void) -> i32;
+        pub fn CoUninitialize();
+    }
+}
+
+#[cfg(windows)]
+impl ComOnThisThread {
+    fn enter() -> Self {
+        // S_OK, or S_FALSE when it already was: both are undone by one CoUninitialize. A
+        // failure means COM is set up another way on this thread and is usable as it is.
+        ComOnThisThread(unsafe { com::CoInitialize(std::ptr::null()) } >= 0)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ComOnThisThread {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { com::CoUninitialize() }
+        }
+    }
+}
+
+/// What Windows has on record for a file type (".mkv"): its program or its ProgID.
+#[cfg(windows)]
+fn assoc_query(ext: &str, what: windows::Win32::UI::Shell::ASSOCSTR) -> Option<String> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_INIT_IGNOREUNKNOWN, ASSOCF_NOTRUNCATE};
+
+    let assoc: Vec<u16> = ext.encode_utf16().chain(std::iter::once(0)).collect();
+    // A type with no app fails rather than naming the "Open with" picker.
+    let flags = ASSOCF_NOTRUNCATE | ASSOCF_INIT_IGNOREUNKNOWN;
+    let mut len: u32 = 0;
+    // First the length it needs (with the closing 0), then the text.
+    let hr = unsafe { AssocQueryStringW(flags, what, PCWSTR(assoc.as_ptr()), PCWSTR::null(), None, &mut len) };
+    if hr.is_err() || len == 0 || len > 32_768 {
+        return None;
+    }
+    let mut buf = vec![0u16; len as usize];
+    let hr = unsafe {
+        AssocQueryStringW(
+            flags,
+            what,
+            PCWSTR(assoc.as_ptr()),
+            PCWSTR::null(),
+            Some(PWSTR(buf.as_mut_ptr())),
+            &mut len,
+        )
+    };
+    if hr.is_err() {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let text = String::from_utf16(&buf[..end]).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// The program Windows opens files of this type ("mkv") with, when it can be given a stream.
+#[cfg(windows)]
+fn associated_player(ext: &str) -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::{ASSOCSTR_EXECUTABLE, ASSOCSTR_PROGID};
+
+    let dotted = format!(".{ext}");
+    // A Store app's file types have "AppX…" ProgIDs.
+    let store_app = assoc_query(&dotted, ASSOCSTR_PROGID)
+        .is_some_and(|id| id.get(..4).is_some_and(|head| head.eq_ignore_ascii_case("appx")));
+    if store_app {
+        return None;
+    }
+    let exe = PathBuf::from(assoc_query(&dotted, ASSOCSTR_EXECUTABLE)?);
+    (exe.is_absolute() && stream_capable_program(&exe) && usable(&exe)).then_some(exe)
+}
+
+/// The app Windows plays videos with, for a stream: the one for the stream's own type when it
+/// names one, else the one for MP4 or MKV files. None when none of them can take an address.
+#[cfg(windows)]
+fn default_video_app(hint: Option<&str>) -> Option<PathBuf> {
+    let _com = ComOnThisThread::enter();
+    let mut exts: Vec<&str> = Vec::new();
+    if let Some(h) = hint {
+        exts.push(h);
+    }
+    for e in ["mp4", "mkv"] {
+        if !exts.contains(&e) {
+            exts.push(e);
+        }
+    }
+    exts.into_iter().find_map(associated_player)
+}
+
+/// Opens a stream in the system's default app.
+///
+/// On Windows it goes to the app Windows plays videos with: handing Windows the address itself
+/// would open the web browser, which can't play most streams (MKV, HEVC, AC3 sound…).
+#[cfg(windows)]
+async fn open_stream_in_default_app(
+    url: String,
+    headers: HashMap<String, String>,
+    proxy: &ProxyState,
+) -> Result<(), String> {
+    // The type comes from the source's address: a local proxy address has none.
+    let source = proxy.upstream_of(&url).await.map(|(s, _)| s).unwrap_or_else(|| url.clone());
+    let hint = url_video_extension(&source);
+    let exe = tauri::async_runtime::spawn_blocking(move || default_video_app(hint.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Windows has no default video app that can open a stream".to_string())?;
+    let (address, _) = pick_address(url, headers, |_| false, proxy).await;
+    launch(&exe, vec![OsString::from(address)])
+}
+
+#[cfg(not(windows))]
+async fn open_stream_in_default_app(
+    url: String,
+    headers: HashMap<String, String>,
+    proxy: &ProxyState,
+) -> Result<(), String> {
+    let (address, _) = pick_address(url, headers, |_| false, proxy).await;
+    tauri_plugin_opener::open_url(&address, None::<&str>).map_err(|e| e.to_string())
 }
 
 fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -500,21 +791,26 @@ fn launch(exe: &Path, args: Vec<OsString>) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn external_player_open(
+    webview: tauri::Webview,
     args: OpenArgs,
     proxy: tauri::State<'_, ProxyState>,
 ) -> Result<(), String> {
-    let target = parse_target(&args.url)?;
+    check_caller(&webview)?;
+    let for_system = args.player == "system";
+    let target = parse_target(&args.url, for_system)?;
     let title = clean_title(args.title);
     let start = args.start_sec.filter(|s| s.is_finite() && *s >= 1.0);
 
-    if args.player == "system" {
+    if for_system {
         // The system's default app can't be given a position or headers.
         return match target {
-            Target::File(p) => tauri_plugin_opener::open_path(&p, None::<&str>).map_err(|e| e.to_string()),
-            Target::Url(u) => {
-                let (u, _) = pick_address(u, args.headers, |_| false, &proxy).await;
-                tauri_plugin_opener::open_url(&u, None::<&str>).map_err(|e| e.to_string())
+            Target::File(p) => {
+                if !p.is_file() {
+                    return Err(format!("not a file: {}", p.display()));
+                }
+                tauri_plugin_opener::open_path(&p, None::<&str>).map_err(|e| e.to_string())
             }
+            Target::Url(u) => open_stream_in_default_app(u, args.headers, &proxy).await,
         };
     }
 
@@ -562,12 +858,70 @@ mod tests {
 
     #[test]
     fn targets() {
-        assert!(matches!(parse_target("https://x.test/a b?c=1&d=%20"), Ok(Target::Url(_))));
-        assert!(parse_target("javascript:alert(1)").is_err());
-        assert!(parse_target("magnet:?xt=urn:btih:abc").is_err());
-        assert!(parse_target("   ").is_err());
+        assert!(matches!(parse_target("https://x.test/a b?c=1&d=%20", false), Ok(Target::Url(_))));
+        assert!(matches!(parse_target("https://x.test/a.mkv", true), Ok(Target::Url(_))));
+        assert!(parse_target("javascript:alert(1)", false).is_err());
+        assert!(parse_target("magnet:?xt=urn:btih:abc", false).is_err());
+        assert!(parse_target("   ", false).is_err());
+        assert!(parse_target("\u{1}https://x.test/a.mkv", false).is_err());
         #[cfg(unix)]
-        assert!(matches!(parse_target("file:///"), Ok(Target::File(_))));
+        {
+            assert!(matches!(parse_target("file:///", false), Ok(Target::File(_))));
+            // The system's default app only gets video and audio files.
+            assert!(parse_target("file:///", true).is_err());
+            assert!(parse_target("/bin/sh", true).is_err());
+            // Nothing but video or audio from another computer, and it isn't even looked at.
+            assert!(parse_target("//server/share/tool.exe", false).is_err());
+        }
+    }
+
+    #[test]
+    fn local_files() {
+        assert!(check_file(Path::new("/m/Movie.MKV"), true).is_ok());
+        assert!(check_file(Path::new("/m/song.flac"), true).is_ok());
+        for bad in ["/m/x.hta", "/m/x.cmd", "/m/x.lnk", "/m/x.exe", "/m/x.url", "/m/noext"] {
+            assert!(check_file(Path::new(bad), true).is_err(), "{bad}");
+            assert!(check_file(Path::new(bad), false).is_ok(), "{bad}");
+        }
+        assert!(looks_remote(Path::new(r"\\attacker@SSL\DavWWWRoot\x.hta")));
+        assert!(looks_remote(Path::new(r"\\server\share\x.cmd")));
+        assert!(!looks_remote(Path::new(r"C:\Videos\x.mkv")));
+        assert!(check_file(Path::new(r"\\server\share\x.cmd"), false).is_err());
+        assert!(check_file(Path::new(r"\\nas\media\Movie.mkv"), false).is_ok());
+    }
+
+    #[test]
+    fn callers() {
+        let app = url::Url::parse("http://tauri.localhost/index.html?harbor-overlay=1").unwrap();
+        let mac = url::Url::parse("tauri://localhost/").unwrap();
+        let site = url::Url::parse("https://evil.test/").unwrap();
+        assert!(allowed_caller("main", Some(&app)));
+        assert!(allowed_caller("main", Some(&mac)));
+        assert!(allowed_caller(crate::hdr_overlay::HDR_OVERLAY_LABEL, Some(&app)));
+        assert!(allowed_caller("harbor-pip", Some(&app)));
+        assert!(!allowed_caller("harbor-browser", Some(&app)));
+        assert!(!allowed_caller("harbor-modal-overlay", Some(&app)));
+        assert!(!allowed_caller("main", Some(&site)));
+        assert!(!allowed_caller("main", None));
+    }
+
+    #[test]
+    fn stream_types_and_programs() {
+        assert_eq!(url_video_extension("https://x.test/a/Movie.2024.MKV?t=1").as_deref(), Some("mkv"));
+        assert_eq!(url_video_extension("https://x.test/live/index.m3u8"), None);
+        assert_eq!(url_video_extension("https://x.test/seg.ts"), None);
+        assert_eq!(url_video_extension("http://127.0.0.1:5000/s/abc"), None);
+        assert!(stream_capable_program(Path::new(r"C:\Program Files\VideoLAN\VLC\vlc.exe")));
+        assert!(stream_capable_program(Path::new(r"C:\Program Files (x86)\Windows Media Player\wmplayer.exe")));
+        assert!(!stream_capable_program(Path::new(
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+        )));
+        assert!(!stream_capable_program(Path::new(r"C:\Users\a\AppData\Local\Programs\Opera GX\launcher.exe")));
+        assert!(!stream_capable_program(Path::new(
+            r"C:\Program Files\WindowsApps\Microsoft.ZuneMusic_11.0_x64__8wekyb3d8bbwe\Microsoft.Media.Player.exe"
+        )));
+        assert!(!stream_capable_program(Path::new(r"C:\Windows\System32\OpenWith.exe")));
+        assert!(!stream_capable_program(Path::new(r"C:\x\player.dll")));
     }
 
     #[test]

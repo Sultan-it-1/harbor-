@@ -13,6 +13,16 @@ import { isAndroidApp } from "@/lib/android";
 
 type Settings = ReturnType<typeof useSettings>["settings"];
 
+/**
+ * Whether the player a pick is for decodes every audio codec (DTS, TrueHD) and switches audio
+ * tracks: the Android app (ExoPlayer with FFmpeg audio) and the desktop app's mpv engine do; the
+ * HTML5 player (chosen in the desktop app, or the web build) decodes neither and plays one audio
+ * track. Ranking marks those sources down only where they would play without sound.
+ */
+function playsAllAudio(settings: Settings): boolean {
+  return isAndroidApp() || ("__TAURI_INTERNALS__" in window && settings.playerEngine !== "html5");
+}
+
 export function usePipelineResult({
   meta,
   episode,
@@ -76,9 +86,11 @@ export function usePipelineResult({
         // before the switch was flipped is not reused.
         filterMode:
           (filterDisabled ? "off" : strictMode ? "strict" : "balanced") +
-          (settings.torrentsDisabled ? "+no-torrents" : ""),
+          (settings.torrentsDisabled ? "+no-torrents" : "") +
+          // The ranking differs for the HTML5 player (DTS / TrueHD and multi-audio files go down).
+          (playsAllAudio(settings) ? "" : "+webview-audio"),
       }),
-    [addons, debrids, filterDisabled, strictMode, settings.torrentsDisabled],
+    [addons, debrids, filterDisabled, strictMode, settings.torrentsDisabled, settings.playerEngine],
   );
 
   useEffect(() => {
@@ -144,6 +156,7 @@ export function usePipelineResult({
     embedded,
     settings.preferredLanguages,
     settings.requirePreferredLanguage,
+    settings.playerEngine,
     strictMode,
     filterDisabled,
     refreshNonce,
@@ -213,6 +226,7 @@ export function buildPipelineInput({
     episode && typeof effSeason === "number" && typeof effEpisode === "number" && effEpisode > 1
       ? readPlayback(meta.id, effSeason, effEpisode - 1)?.releaseGroup ?? undefined
       : undefined;
+  const allAudio = playsAllAudio(settings);
   return {
     request: {
       type: requestType,
@@ -254,10 +268,11 @@ export function buildPipelineInput({
       runtimeMinutes: parseRuntimeMinutes(meta.runtime),
       inTheaters: meta.inTheaters === true,
       bandwidthMbps: settings.bandwidthMbps > 0 ? settings.bandwidthMbps : undefined,
-      // A limit of the HTML5 player (it plays one audio track). The Android app plays through
-      // ExoPlayer with FFmpeg, where a file with several audio tracks is no worse a pick.
-      preferSingleAudioTrack:
-        !isAndroidApp() && (!("__TAURI_INTERNALS__" in window) || settings.playerEngine === "html5"),
+      // Limits of the HTML5 player: it plays one audio track and can't decode DTS / TrueHD. The
+      // Android app (ExoPlayer with FFmpeg) and mpv in the desktop app have neither limit, so a
+      // multi-audio or DTS / TrueHD file is no worse a pick there.
+      preferSingleAudioTrack: !allAudio,
+      decodesAllAudio: allAudio,
       preferAddonId: meta.addonOrigin?.id,
       preferredReleaseGroup: prevGroup,
       respectAddonOrder: settings.streamSort === "addon",

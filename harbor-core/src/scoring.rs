@@ -349,18 +349,21 @@ fn trusted_addon_points(s: &ParsedStream) -> ScoreReason {
     }
 }
 
-fn playability_penalty(s: &ParsedStream) -> f64 {
+fn playability_penalty(s: &ParsedStream, opts: &ScoreOptions) -> f64 {
     let mut penalty = 0.0_f64;
-    if matches!(s.audio.codec, AudioCodec::Dts | AudioCodec::DtsHdMa) {
-        penalty -= 6.0;
-    }
-    if matches!(s.audio.codec, AudioCodec::TrueHd) {
-        penalty -= 4.0;
-    }
-    if matches!(s.container, Some(Container::Mkv))
-        && matches!(s.audio.codec, AudioCodec::Dts | AudioCodec::TrueHd)
-    {
-        penalty -= 3.0;
+    // A WebView can't decode DTS or TrueHD; a player that can (mpv) doesn't mark them down.
+    if !opts.decodes_all_audio {
+        if matches!(s.audio.codec, AudioCodec::Dts | AudioCodec::DtsHdMa) {
+            penalty -= 6.0;
+        }
+        if matches!(s.audio.codec, AudioCodec::TrueHd) {
+            penalty -= 4.0;
+        }
+        if matches!(s.container, Some(Container::Mkv))
+            && matches!(s.audio.codec, AudioCodec::Dts | AudioCodec::TrueHd)
+        {
+            penalty -= 3.0;
+        }
     }
     if matches!(s.container, Some(Container::Avi) | Some(Container::Wmv)) {
         penalty -= 8.0;
@@ -1139,7 +1142,7 @@ pub fn score_stream(
         reasons.push(trusted_addon_boost);
     }
 
-    let playability_delta = playability_penalty(&parsed);
+    let playability_delta = playability_penalty(&parsed, opts);
     if playability_delta < 0.0 {
         score += playability_delta;
         reasons.push(ScoreReason {

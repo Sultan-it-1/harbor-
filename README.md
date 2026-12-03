@@ -23,9 +23,9 @@ a desktop player and desktop downloads. The Android APK is published in that rep
 - Addon subtitles with adjustable size, colour, outline, shadow or background box, position and delay, plus line-by-line sync to the audio.
 - Two subtitles at once (for example Arabic and English), stacked or side by side, each with its own look and delay.
 - Hold the left mouse button on the video, or hold the play/pause key, to play at 2x until you let go.
-- Open the current stream in VLC, mpv, PotPlayer or MPC-HC when one is installed.
+- Open the current stream in VLC, mpv, PotPlayer or MPC-HC when one is installed, or in Windows' default video app.
 - Skip-intro button, sleep timer, picture-in-picture, and switching source without leaving the player.
-- Download a movie, an episode or a whole season to a folder you choose, and play it offline.
+- Download a movie, an episode or a whole season to a folder you choose, with its subtitles, and play it offline: Play on a downloaded title opens the saved file. Downloads run two at a time, can be paused, and carry on from where they stopped after a dropped connection or a restart.
 - Plays video files from a folder on your computer (My Library → Local).
 - Watched marks on posters and episodes from Harbor's history, your Stremio library and Trakt.
 - Sign in to Stremio, Trakt and Simkl; Trakt and Simkl can use your own API keys.

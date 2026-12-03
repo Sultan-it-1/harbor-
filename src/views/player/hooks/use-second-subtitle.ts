@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, type RefObject } from "react";
 import type { PlayerBridge, PlayerSnapshot, TrackInfo } from "@/lib/player/bridge";
 import type { SecondSubControls } from "@/lib/player/second-sub-context";
 import { readPlayerPrefs, writePlayerPrefs } from "@/lib/player-prefs";
+import { isImageSubTrack } from "@/lib/player/sub-format";
 import { episodeSubsKey, findPickedTrack, pickFromTrack, readEpisodeSubs, writeEpisodeSubs } from "@/lib/player/sub-memory";
 import { langScore } from "@/lib/subtitles/language";
 
@@ -58,7 +59,9 @@ export function useSecondSubtitle(params: {
     const b = bridgeRef.current;
     if (!b) return;
 
-    const candidates = tracks.filter((t) => t.id !== first.id);
+    // Picture subtitles (PGS, VobSub, DVB) are never put back as the second one: the page
+    // draws the second subtitle from its text, and they have none.
+    const candidates = tracks.filter((t) => t.id !== first.id && !isImageSubTrack(t));
     const memory = readEpisodeSubs(keyRef.current);
     let want: TrackInfo | null = null;
     let exact = false;
@@ -113,6 +116,9 @@ export function useSecondSubtitle(params: {
     if (engine !== "mpv") return null;
     return {
       onSelect: (id) => {
+        const tracks = snapRef.current.subtitleTracks;
+        // A picture subtitle can't be the second one (no text for the page to draw).
+        if (id != null && isImageSubTrack(tracks.find((x) => x.id === id))) return;
         touchedRef.current = true;
         bridgeRef.current?.setSecondarySubtitleTrack(id);
         if (id == null) {
@@ -120,7 +126,6 @@ export function useSecondSubtitle(params: {
           writePlayerPrefs(metaId, { sub2Lang: "" });
           return;
         }
-        const tracks = snapRef.current.subtitleTracks;
         const t = tracks.find((x) => x.id === id);
         if (!t) return;
         writeEpisodeSubs(key, {
@@ -153,11 +158,16 @@ export function useSecondSubtitle(params: {
   return controls;
 }
 
-// A subtitle in the given language for the second subtitle: not a forced-only track; the
+// A subtitle in the given language for the second subtitle: not a forced-only track, not a
+// picture subtitle (the page draws the second one from its text, and those have none); the
 // file's default one if it has one, else the first in the player's list.
 function bestTrackForLang(tracks: TrackInfo[], lang: string): TrackInfo | null {
   const matching = tracks.filter(
-    (t) => !t.forced && !/\bforced\b/i.test(`${t.title ?? ""} ${t.label ?? ""}`) && langScore(t.lang ?? "", [lang]) >= 0,
+    (t) =>
+      !t.forced &&
+      !isImageSubTrack(t) &&
+      !/\bforced\b/i.test(`${t.title ?? ""} ${t.label ?? ""}`) &&
+      langScore(t.lang ?? "", [lang]) >= 0,
   );
   if (matching.length === 0) return null;
   return matching.find((t) => t.default) ?? matching[0];

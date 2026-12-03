@@ -29,6 +29,7 @@ import { DownloadDirBar } from "./downloads/download-dir-bar";
 import { useNativeBrowsePage } from "@/views/native/native-screens";
 import {
   cancelDownload,
+  desktopPlayerSrc,
   fetchDownloadSubtitles,
   pauseDownload,
   refreshDownloads,
@@ -93,13 +94,21 @@ function errorText(d: DownloadItem, t: TFn): string {
     case "http_error":
       return t("The server refused the download (HTTP {code})", { code: http });
     case "no_space":
-      return t("Not enough storage on the phone");
+      return ANDROID ? t("Not enough storage on the phone") : t("Not enough space on the disk");
     case "not_media":
       return t("This link isn't a video file (a web page or a streaming playlist). Try another source.");
     case "keeps_failing":
       return t("Keeps failing. Tap retry.");
     case "save_failed":
       return t("Couldn't save the file");
+    // Desktop (download.rs): what is left after the automatic retries.
+    case "network":
+    case "timeout":
+      return t("The connection dropped. Retry to carry on from where it stopped.");
+    case "server":
+      return http > 0
+        ? t("The server had a problem (HTTP {code}). Retry to carry on from where it stopped.", { code: http })
+        : t("The connection dropped. Retry to carry on from where it stopped.");
     case "placeholder":
       // The source answered with its short "not ready" clip instead of the video (refused by
       // the app's downloader, or found here on a file an older version saved as finished).
@@ -148,6 +157,16 @@ function buildGroups(items: DownloadItem[]): DownloadGroup[] {
 
 // Android app: files live in the app's own storage (no folder to pick or reveal).
 const ANDROID = androidDownloadsAvailable();
+// Desktop app: downloads run in the app (download.rs): pause / resume, retry, saved subtitles.
+const DESKTOP = !ANDROID && typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/** Desktop: the subtitle count / "Get subtitles" once the video has started arriving (they
+ *  are saved next to it, so there must be a file to put them next to). */
+function desktopSubsShown(d: DownloadItem): boolean {
+  if (!DESKTOP) return false;
+  if (d.status === "done") return true;
+  return d.status === "downloading" && (d.receivedBytes > 0 || d.subsState === "searching" || (d.subsCount ?? 0) > 0);
+}
 
 function StorageLine({ items }: { items: DownloadItem[] }) {
   const t = useT();
@@ -267,8 +286,12 @@ function SeasonJobs() {
   );
 }
 
-/** Plays a saved download (Android: the file and the subtitles saved next to it). */
+/** Plays a saved download (Android and desktop: the file and the subtitles saved next to it). */
 function playDownload(d: DownloadItem, openPlayer: ReturnType<typeof useView>["openPlayer"]): void {
+  if (DESKTOP) {
+    openPlayer(desktopPlayerSrc(d));
+    return;
+  }
   const local = ANDROID ? nativeFiles(d.id) : null;
   openPlayer({
     meta: {
@@ -643,7 +666,7 @@ function DownloadRow({ d, compact = false }: { d: DownloadItem; compact?: boolea
               {noteText(d, t) && <span className="text-amber-300/85">· {noteText(d, t)}</span>}
               {fmtSpeed(d.bytesPerSec) && <span>· {fmtSpeed(d.bytesPerSec)}</span>}
               {fmtEta(d, t) && <span className="text-ink-subtle">· {fmtEta(d, t)}</span>}
-              {ANDROID && <SubsInfo d={d} />}
+              {(ANDROID || desktopSubsShown(d)) && <SubsInfo d={d} />}
             </div>
           </>
         ) : (
@@ -657,11 +680,13 @@ function DownloadRow({ d, compact = false }: { d: DownloadItem; compact?: boolea
                 </span>
               </>
             )}
-            {d.status === "done" && ANDROID && <SubsInfo d={d} />}
+            {d.status === "done" && (ANDROID || desktopSubsShown(d)) && <SubsInfo d={d} />}
             {d.status === "error" && <span className="text-danger">{errorText(d, t)}</span>}
             {d.status === "canceled" && <span className="text-ink-subtle">{t("Canceled")}</span>}
             {d.status === "interrupted" && (
-              <span className="text-amber-300/85">{t("Interrupted: re-download to finish")}</span>
+              <span className="text-amber-300/85">
+                {DESKTOP ? t("Interrupted: resume to finish") : t("Interrupted: re-download to finish")}
+              </span>
             )}
           </span>
         )}
@@ -669,7 +694,7 @@ function DownloadRow({ d, compact = false }: { d: DownloadItem; compact?: boolea
       <div className="flex shrink-0 items-center gap-1">
         {downloading ? (
           <>
-            {ANDROID &&
+            {(ANDROID || DESKTOP) &&
               d.code !== "relinking" &&
               (d.paused ? (
                 <RowBtn label={t("Resume download")} onClick={() => resumeDownload(d.id)}>
@@ -686,8 +711,14 @@ function DownloadRow({ d, compact = false }: { d: DownloadItem; compact?: boolea
           </>
         ) : (
           <>
-            {ANDROID && d.status === "error" && d.retryable !== false && (
+            {(ANDROID || DESKTOP) && d.status === "error" && d.retryable !== false && (
               <RowBtn label={t("Retry download")} onClick={() => resumeDownload(d.id)}>
+                <RotateCw size={16} strokeWidth={2.2} />
+              </RowBtn>
+            )}
+            {/* Desktop: carries on from what was already downloaded (its .part file). */}
+            {DESKTOP && (d.status === "interrupted" || d.status === "canceled") && (
+              <RowBtn label={t("Resume download")} onClick={() => resumeDownload(d.id)}>
                 <RotateCw size={16} strokeWidth={2.2} />
               </RowBtn>
             )}
@@ -723,7 +754,7 @@ function DownloadRow({ d, compact = false }: { d: DownloadItem; compact?: boolea
   );
 }
 
-/** Android: how many subtitles are saved with the video, with a retry when there are none. */
+/** Android and desktop: how many subtitles are saved with the video, with a retry when there are none. */
 function SubsInfo({ d }: { d: DownloadItem }) {
   const t = useT();
   if (d.subsState === "searching") return <span className="text-ink-subtle">· {t("finding subtitles…")}</span>;

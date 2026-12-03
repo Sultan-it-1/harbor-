@@ -354,6 +354,10 @@ pub struct ScoreOptions {
     pub bandwidth_mbps: Option<f64>,
     #[serde(default)]
     pub prefer_single_audio_track: bool,
+    /// The player the pick is for decodes every audio codec (DTS, DTS-HD MA, TrueHD): mpv in
+    /// the desktop app. Off for a WebView player, where those sources play without sound.
+    #[serde(default)]
+    pub decodes_all_audio: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefer_addon_id: Option<String>,
 }

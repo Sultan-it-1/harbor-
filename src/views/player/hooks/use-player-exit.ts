@@ -109,7 +109,7 @@ export function usePlayerExit(params: {
     openPicker(
       src.meta,
       src.episode,
-      instantPlay || inRoom ? { autoPlay: true, attempt: nextAttempt } : { autoPlay: false },
+      instantPlay || inRoom ? { autoPlay: true, attempt: nextAttempt } : { autoPlay: false, noSavedCopy: true },
     );
   }, [src.attempt, src.meta, src.episode, src.streamRef, season, episode, openPicker, instantPlay, inRoom, closePlayer, bridgeRef]);
 

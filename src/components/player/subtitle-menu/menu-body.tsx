@@ -2,6 +2,7 @@ import { ArrowLeftRight, Check, FolderOpen, Languages, Loader2, Search as Search
 import { useEffect, useMemo, useState } from "react";
 import { Flag } from "@/components/flag";
 import { markImportedSub } from "@/lib/player/imported-subs";
+import { isImageSubTrack } from "@/lib/player/sub-format";
 import type { SecondSubControls } from "@/lib/player/second-sub-context";
 import { useSettings } from "@/lib/settings";
 import { useT } from "@/lib/i18n";
@@ -353,27 +354,40 @@ export function MenuBody(props: SubtitleMenuProps & { onClose: () => void; secon
                 </p>
               ) : (
                 <div className="flex flex-col gap-0.5 p-2">
-                  {visibleVariants.map((t) => (
-                    <VariantRow
-                      key={t.id}
-                      track={t}
-                      selected={t.id === activeId}
-                      // The same track can't be both subtitles.
-                      disabled={secondMode && t.id === selectedId}
-                      note={
-                        secondMode
-                          ? t.id === selectedId
-                            ? tr("First subtitle")
-                            : undefined
-                          : t.secondarySelected
-                            ? tr("Second subtitle")
-                            : undefined
-                      }
-                      onPick={() => {
-                        pick(t.id);
-                      }}
-                    />
-                  ))}
+                  {secondMode && visibleVariants.some((t) => t.id !== selectedId && isImageSubTrack(t)) && (
+                    <p className="px-2.5 pb-1 pt-0.5 text-[11px] leading-snug text-ink-subtle">
+                      {tr("Picture subtitles (PGS, VobSub) can't be the second subtitle. Pick a text one.")}
+                    </p>
+                  )}
+                  {visibleVariants.map((t) => {
+                    // A picture subtitle has no text for the page to draw, so it can't be the
+                    // second one (it would stay invisible).
+                    const pictureSecond = secondMode && t.id !== selectedId && isImageSubTrack(t);
+                    return (
+                      <VariantRow
+                        key={t.id}
+                        track={t}
+                        selected={t.id === activeId}
+                        // The same track can't be both subtitles.
+                        disabled={secondMode && (t.id === selectedId || pictureSecond)}
+                        note={
+                          secondMode
+                            ? t.id === selectedId
+                              ? tr("First subtitle")
+                              : pictureSecond
+                                ? tr("Picture subtitle")
+                                : undefined
+                            : t.secondarySelected
+                              ? tr("Second subtitle")
+                              : undefined
+                        }
+                        hint={pictureSecond ? tr("Picture subtitles can't be the second subtitle") : undefined}
+                        onPick={() => {
+                          pick(t.id);
+                        }}
+                      />
+                    );
+                  })}
                 </div>
               )}
             </div>

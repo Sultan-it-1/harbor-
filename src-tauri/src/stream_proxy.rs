@@ -4,9 +4,11 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
@@ -24,7 +26,68 @@ struct Session {
     transcode: bool,
     profile: TranscodeProfile,
     burn_sub: Option<(String, String)>,
-    created_at: Instant,
+    /// Shared by the copies the requests take, so their use shows on the one in the map.
+    activity: Arc<Activity>,
+}
+
+/// When a session was last used, for the clean-up of idle ones. A request starting and the
+/// body of one finishing both count as use, and a session with a request still running is
+/// never idle: a player can read one long response for the whole film.
+struct Activity {
+    last: std::sync::Mutex<Instant>,
+    in_flight: AtomicUsize,
+}
+
+impl Activity {
+    fn new() -> Arc<Self> {
+        Arc::new(Activity {
+            last: std::sync::Mutex::new(Instant::now()),
+            in_flight: AtomicUsize::new(0),
+        })
+    }
+
+    fn touch(&self) {
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        *last = Instant::now();
+    }
+
+    /// A request has started. It counts as running until the returned guard is dropped.
+    fn begin(self: &Arc<Self>) -> InFlight {
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        self.touch();
+        InFlight(self.clone())
+    }
+
+    /// How long nothing has used the session. None while a request is running.
+    fn idle_for(&self, now: Instant) -> Option<Duration> {
+        if self.in_flight.load(Ordering::SeqCst) > 0 {
+            return None;
+        }
+        let last = *self.last.lock().unwrap_or_else(|e| e.into_inner());
+        Some(now.saturating_duration_since(last))
+    }
+}
+
+/// A running request of a session, until its response body has been sent or given up on.
+struct InFlight(Arc<Activity>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        // The time first, so the session is never seen as not busy with an old time.
+        self.0.touch();
+        self.0.in_flight.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Keeps the request counted as running until the response body is done: the guard goes with
+/// the body, which the server drops once it is sent or the player hangs up.
+fn hold_until_sent(resp: Response, guard: InFlight) -> Response {
+    let (parts, body) = resp.into_parts();
+    let body = Body::from_stream(body.into_data_stream().map(move |chunk| {
+        let _running = &guard;
+        chunk
+    }));
+    Response::from_parts(parts, body)
 }
 
 #[derive(Clone)]
@@ -114,7 +177,7 @@ impl ProxyState {
                     transcode: false,
                     profile: args.profile.unwrap_or_default(),
                     burn_sub: None,
-                    created_at: Instant::now(),
+                    activity: Activity::new(),
                 };
                 self.sessions.write().await.insert(id.clone(), session);
                 let qs = query.map(|q| format!("?{}", q)).unwrap_or_default();
@@ -129,7 +192,7 @@ impl ProxyState {
             transcode: args.transcode,
             profile: args.profile.unwrap_or_default(),
             burn_sub: None,
-            created_at: Instant::now(),
+            activity: Activity::new(),
         };
         self.sessions.write().await.insert(id.clone(), session);
         let suffix = if args.transcode { ".ts" } else { "" };
@@ -179,7 +242,7 @@ impl ProxyState {
                 transcode: false,
                 profile: args.profile.unwrap_or_default(),
                 burn_sub: None,
-                created_at: Instant::now(),
+                activity: Activity::new(),
             };
             self.sessions.write().await.insert(id.clone(), session);
             let qs = query.map(|q| format!("?{}", q)).unwrap_or_default();
@@ -193,7 +256,7 @@ impl ProxyState {
             transcode: args.transcode,
             profile: args.profile.unwrap_or_default(),
             burn_sub,
-            created_at: Instant::now(),
+            activity: Activity::new(),
         };
         self.sessions.write().await.insert(id.clone(), session);
         let suffix = if args.transcode { ".ts" } else { "" };
@@ -253,15 +316,17 @@ impl ProxyState {
         Some(res.url)
     }
 
+    /// Drops the sessions nothing has used for a while. One that is in use is kept however old
+    /// it is: an external player can play a long film from one for hours.
     pub async fn gc_idle(&self) -> usize {
-        const PROXY_MAX_AGE: Duration = Duration::from_secs(3 * 60 * 60);
+        const PROXY_IDLE: Duration = Duration::from_secs(3 * 60 * 60);
         const HLS_IDLE: Duration = Duration::from_secs(5 * 60);
         let now = Instant::now();
         let mut removed = {
             let mut map = self.sessions.write().await;
             let stale: Vec<String> = map
                 .iter()
-                .filter(|(_, s)| now.duration_since(s.created_at) > PROXY_MAX_AGE)
+                .filter(|(_, s)| s.activity.idle_for(now).is_some_and(|idle| idle > PROXY_IDLE))
                 .map(|(k, _)| k.clone())
                 .collect();
             for k in &stale {
@@ -351,21 +416,24 @@ async fn handle_stream(
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("(no-ua)");
     let range = headers.get("range").and_then(|v| v.to_str().ok()).unwrap_or("(no-range)");
     eprintln!("[harbor::proxy] req id={id} ua={ua} range={range}");
-    let session = {
+    // Counted as running while the map is still held, so the clean-up can't drop the session
+    // between the lookup and the count.
+    let (session, running) = {
         let map = state.sessions.read().await;
         match map.get(&id) {
-            Some(s) => s.clone(),
+            Some(s) => (s.clone(), s.activity.begin()),
             None => {
                 return (StatusCode::NOT_FOUND, "session not found").into_response();
             }
         }
     };
 
-    if session.transcode {
-        return handle_transcode(&session.url, &session.headers, &session.profile, session.burn_sub.as_ref()).await;
-    }
-
-    forward_upstream(&state, &session, &session.url, &headers).await
+    let resp = if session.transcode {
+        handle_transcode(&session.url, &session.headers, &session.profile, session.burn_sub.as_ref()).await
+    } else {
+        forward_upstream(&state, &session, &session.url, &headers).await
+    };
+    hold_until_sent(resp, running)
 }
 
 async fn handle_playlist(
@@ -377,10 +445,10 @@ async fn handle_playlist(
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("(no-ua)");
     let range = headers.get("range").and_then(|v| v.to_str().ok()).unwrap_or("(no-range)");
     eprintln!("[harbor::proxy] playlist req id={id} path={rest} ua={ua} range={range}");
-    let session = {
+    let (session, running) = {
         let map = state.sessions.read().await;
         match map.get(&id) {
-            Some(s) => s.clone(),
+            Some(s) => (s.clone(), s.activity.begin()),
             None => return (StatusCode::NOT_FOUND, "session not found").into_response(),
         }
     };
@@ -390,7 +458,8 @@ async fn handle_playlist(
     };
     let qs = uri.query().map(|q| format!("?{}", q)).unwrap_or_default();
     let upstream_url = format!("{}/{}{}", base, rest, qs);
-    forward_upstream(&state, &session, &upstream_url, &headers).await
+    let resp = forward_upstream(&state, &session, &upstream_url, &headers).await;
+    hold_until_sent(resp, running)
 }
 
 async fn forward_upstream(
@@ -610,4 +679,21 @@ pub async fn proxy_unregister(
 #[tauri::command]
 pub async fn proxy_gc_idle(state: tauri::State<'_, ProxyState>) -> Result<usize, String> {
     Ok(state.gc_idle().await)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_in_use_is_never_idle() {
+        let a = Activity::new();
+        let much_later = Instant::now() + Duration::from_secs(4 * 60 * 60);
+        assert!(a.idle_for(much_later).is_some_and(|d| d > Duration::from_secs(3 * 60 * 60)));
+        let running = a.begin();
+        assert_eq!(a.idle_for(much_later), None);
+        drop(running);
+        // Finishing counts as use.
+        assert!(a.idle_for(Instant::now()).is_some_and(|d| d < Duration::from_secs(60)));
+    }
 }

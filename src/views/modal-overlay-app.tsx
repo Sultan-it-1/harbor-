@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AuthProvider } from "@/lib/auth";
+import { ProfilesProvider } from "@/lib/profiles";
 import { SettingsProvider } from "@/lib/settings";
 import {
   modalOverlayClose,
@@ -21,11 +22,13 @@ export function ModalOverlayApp() {
   }, []);
 
   return (
-    <AuthProvider>
-      <SettingsProvider>
-        <ModalRouter />
-      </SettingsProvider>
-    </AuthProvider>
+    <ProfilesProvider>
+      <AuthProvider>
+        <SettingsProvider>
+          <ModalRouter />
+        </SettingsProvider>
+      </AuthProvider>
+    </ProfilesProvider>
   );
 }
 

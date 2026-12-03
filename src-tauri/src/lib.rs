@@ -481,6 +481,10 @@ pub fn run() {
                     if tray::close_to_tray() {
                         api.prevent_close();
                         let _ = window.hide();
+                    } else if download::hold_close_for_downloads(window) {
+                        // Downloads are running: the page asks first whether to keep them going
+                        // in the tray, stop them and close, or stay (download.rs).
+                        api.prevent_close();
                     } else if !CLOSE_IN_PROGRESS.swap(true, std::sync::atomic::Ordering::SeqCst) {
                         use tauri::Emitter;
                         api.prevent_close();
@@ -544,6 +548,9 @@ pub fn run() {
             trailer::fetch_trailer,
             download::download_start,
             download::download_cancel,
+            download::download_save_subtitle,
+            download::download_close_prompt_seen,
+            download::download_close_answer,
             stream_proxy::proxy_register,
             stream_proxy::proxy_unregister,
             stream_proxy::proxy_gc_idle,

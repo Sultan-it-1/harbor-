@@ -4,6 +4,7 @@ import type { SecondSubControls } from "@/lib/player/second-sub-context";
 import type { ExternalPlayer } from "@/lib/external-player";
 import type { HdrStagePayload } from "../hdr-overlay-app";
 import type { SubChoice } from "./hooks/use-playback-controls";
+import { close, minimize, toggleMaximize } from "@/lib/window";
 
 export type HdrStageHandlers = {
   playPause: () => void;
@@ -101,6 +102,13 @@ export function HdrStageBridge({
       await bind("hdr-stage://open-external", (p) => {
         const player = (p as { player?: ExternalPlayer }).player;
         if (player && typeof player.id === "string") h().openExternal(player);
+      });
+      // The overlay's window buttons (src/lib/window.ts), carried out on this window.
+      await bind("hdr-stage://window", (p) => {
+        const op = (p as { op?: string }).op;
+        if (op === "minimize") void minimize();
+        else if (op === "toggle-maximize") void toggleMaximize();
+        else if (op === "close") void close();
       });
       await bind("hdr-stage://request", () => void hdrOverlayEmitProps(payloadRef.current));
     })();

@@ -13,10 +13,22 @@ function isTauri() {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-export const minimize = () => win?.minimize();
+// The player controls drawn over an HDR picture live in their own window (harbor-hdr-overlay),
+// which may not move, resize or close itself: its window buttons act on the main window, which
+// carries them out (hdr-stage-bridge.tsx).
+const IN_HDR_OVERLAY = win?.label === "harbor-hdr-overlay";
+function toMainWindow(op: "minimize" | "toggle-maximize" | "close") {
+  void invoke("hdr_overlay_emit_action", { event: "hdr-stage://window", payload: { op } }).catch(() => {});
+}
+
+export const minimize = () => (IN_HDR_OVERLAY ? toMainWindow("minimize") : win?.minimize());
 
 export const toggleMaximize = async () => {
   if (!win) return;
+  if (IN_HDR_OVERLAY) {
+    toMainWindow("toggle-maximize");
+    return;
+  }
   if (IS_MAC) {
     const fs = await win.isFullscreen().catch(() => false);
     await win.setFullscreen(!fs).catch(() => {});
@@ -25,7 +37,7 @@ export const toggleMaximize = async () => {
   await win.toggleMaximize().catch(() => {});
 };
 
-export const close = () => win?.close();
+export const close = () => (IN_HDR_OVERLAY ? toMainWindow("close") : win?.close());
 
 export type ResizeDir =
   | "East"
@@ -48,9 +60,12 @@ export function useMaximized(): boolean {
     let cancelled = false;
     let timer: number | null = null;
     const check = () => {
-      (IS_MAC ? win.isFullscreen() : win.isMaximized()).then((v) => {
-        if (!cancelled) setMaxed(v);
-      });
+      (IS_MAC ? win.isFullscreen() : win.isMaximized()).then(
+        (v) => {
+          if (!cancelled) setMaxed(v);
+        },
+        () => {},
+      );
     };
     check();
     const schedule = () => {

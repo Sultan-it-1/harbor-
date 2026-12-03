@@ -120,6 +120,15 @@ const downloads: Record<string, string> = {
   "Harbor checks the sources in order and saves the first one that is ready. Or choose one below.": "يفحص Harbor المصادر بالترتيب ويحفظ أول مصدر جاهز. أو اختر مصدرًا من القائمة.",
   "Looking for a source that is ready…": "جارٍ البحث عن مصدر جاهز…",
   "None of the sources is ready to download right now. Try again later or pick one yourself.": "لا يوجد مصدر جاهز للتنزيل الآن. جرّب لاحقًا أو اختر مصدرًا بنفسك.",
+  "Interrupted: resume to finish": "قوطع: تابِع التنزيل للإكمال",
+  "Not enough space on the disk": "لا توجد مساحة كافية على القرص",
+  "The connection dropped. Retry to carry on from where it stopped.": "انقطع الاتصال. أعد المحاولة ليكمل التنزيل من حيث توقّف.",
+  "The server had a problem (HTTP {code}). Retry to carry on from where it stopped.": "حدثت مشكلة في الخادم (HTTP {code}). أعد المحاولة ليكمل التنزيل من حيث توقّف.",
+  "Downloads in progress": "تنزيلات جارية",
+  "A download is still running. If you close Harbor now it stops, and it carries on from where it stopped the next time you open Harbor.": "ما زال هناك تنزيل جارٍ. إذا أغلقت Harbor الآن فسيتوقف، ثم يكمل من حيث توقّف عندما تفتح Harbor في المرة القادمة.",
+  "{count} downloads are still running. If you close Harbor now they stop, and they carry on from where they stopped the next time you open Harbor.": "ما زالت {count} تنزيلات جارية. إذا أغلقت Harbor الآن فستتوقف، ثم تكمل من حيث توقّفت عندما تفتح Harbor في المرة القادمة.",
+  "Keep downloading in the background": "متابعة التنزيل في الخلفية",
+  "Close anyway": "الإغلاق على أي حال",
 };
 
 export default downloads;

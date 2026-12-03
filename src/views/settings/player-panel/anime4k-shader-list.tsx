@@ -40,7 +40,7 @@ export function Anime4kShaderList() {
       const dir = await downloadAnime4k();
       update({ playerAnime4kFolder: dir, playerAnime4kShaders: anime4kChain(dir, mode, tier) });
     } catch (e) {
-      setError(typeof e === "string" ? e : "Download failed. Check your connection and try again.");
+      setError(typeof e === "string" ? e : t("Download failed. Check your connection and try again."));
     } finally {
       setBusy(false);
     }
@@ -113,8 +113,8 @@ export function Anime4kShaderList() {
                     {selected && <Check size={12} strokeWidth={3} className="text-ink" />}
                   </span>
                   <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="text-[14px] font-semibold text-ink">{m.label}</span>
-                    <span className="text-[12px] leading-snug text-ink-subtle">{m.sub}</span>
+                    <span className="text-[14px] font-semibold text-ink">{t(m.label)}</span>
+                    <span className="text-[12px] leading-snug text-ink-subtle">{t(m.sub)}</span>
                   </span>
                 </button>
               );

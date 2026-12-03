@@ -468,6 +468,10 @@ const player: Record<string, string> = {
   "Side by side": "جنبًا إلى جنب",
   "Swap sides": "تبديل الجانبين",
   "Stacked while the player is taller than wide": "تظهران فوق بعضهما ما دام المشغّل أطول من عرضه",
+  // Picture subtitles (PGS, VobSub) have no text for the page to draw: not offered as the second one.
+  "Picture subtitle": "ترجمة بالصور",
+  "Picture subtitles can't be the second subtitle": "الترجمات المكوّنة من صور لا يمكن أن تكون الترجمة الثانية",
+  "Picture subtitles (PGS, VobSub) can't be the second subtitle. Pick a text one.": "الترجمات المكوّنة من صور (PGS وVobSub) لا يمكن أن تكون الترجمة الثانية. اختر ترجمة نصية.",
   // Desktop player: opening the stream in another app ("System default" is in settings.ts).
   "Open in another player": "فتح في مشغّل آخر",
   "Windows default": "تطبيق Windows الافتراضي",
@@ -477,6 +481,7 @@ const player: Record<string, string> = {
   "Opened in {name}": "فُتح في {name}",
   "Opened in the default app": "فُتح في التطبيق الافتراضي",
   "Could not open in {name}": "تعذّر الفتح في {name}",
+  "Windows has no video app that can open a stream. Install VLC or mpv.": "لا يوجد في Windows تطبيق فيديو يمكنه فتح البث. ثبّت VLC أو mpv.",
 };
 
 export default player;

@@ -115,6 +115,9 @@ const OBSERVED_PROPS: &[(&str, u64, PropertyKind)] = &[
     // main-selection field (both tracks only say "selected" there).
     ("sid", 19, PropertyKind::String),
     ("secondary-sid", 20, PropertyKind::String),
+    // The playback speed, so the page shows the real one (speed menu, hold-to-speed badge) and
+    // a hold goes back to the viewer's own speed when it ends.
+    ("speed", 21, PropertyKind::Double),
 ];
 
 #[derive(Clone, Copy)]
