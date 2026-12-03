@@ -21,6 +21,7 @@ import {
   openUpdatePanel,
   updateAvailable,
   useUpdate,
+  UPDATES_AVAILABLE,
 } from "@/lib/updater/use-update";
 import { BetaTag } from "@/components/beta-tag";
 import { IS_BETA_BUILD } from "@/lib/build-info";
@@ -45,7 +46,7 @@ export function AdvancedPanel() {
     <>
       {!isTauri && !isPhoneLayout() && <WebBuildBanner />}
 
-      {isTauri && (
+      {isTauri && UPDATES_AVAILABLE && (
         <Section
           title={t("Updates")}
           subtitle={t("Harbor checks harbor.site for new versions and installs them in place. Nothing installs until you choose to, and a dismissed update never nags you again.")}

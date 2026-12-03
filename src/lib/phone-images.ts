@@ -4,6 +4,9 @@ import { useEffect, useState, type RefObject } from "react";
 import { isPhoneLayout } from "@/lib/platform";
 
 const PHONE = isPhoneLayout();
+// The desktop app too: a page full of rows asked for every poster at once, so the ones on screen
+// waited behind dozens that weren't.
+const LAZY = PHONE || (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window);
 
 /** TMDB size for episode stills. Phones show them small, so 500px is plenty (instead of the
  *  full-size original, 10-20× the bytes). */
@@ -13,7 +16,7 @@ export function stillSize(hd: boolean): string {
 }
 
 /** On phones, images off screen wait until you get near them, so what you see loads first. */
-export const phoneLazy: "lazy" | undefined = PHONE ? "lazy" : undefined;
+export const phoneLazy: "lazy" | undefined = LAZY ? "lazy" : undefined;
 
 // How far outside the screen a poster may be and still count as "near": about a screen
 // above/below, a couple of posters to either side in a row.
@@ -74,7 +77,7 @@ function stopWatching() {
  * of the whole page's posters at once. Elsewhere: always true.
  */
 export function useNearViewport(ref: RefObject<Element | null>): boolean {
-  const [near, setNear] = useState(!PHONE);
+  const [near, setNear] = useState(!LAZY);
   useEffect(() => {
     if (near) return;
     const el = ref.current;

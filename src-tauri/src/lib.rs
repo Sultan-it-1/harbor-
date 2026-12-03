@@ -328,7 +328,30 @@ fn ensure_window_on_screen(app: &tauri::AppHandle) {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Windows: drop any service worker an older build registered. WebView2 doesn't send a service
+/// worker's requests through the app's own protocol (http://tauri.localhost), so once one was
+/// installed every start after the first showed "Hmmm... can't reach this page" (ERR_FAILED).
+/// The page no longer registers one in the desktop app; this clears what is already there,
+/// before the window (and its WebView2 profile) opens.
+#[cfg(target_os = "windows")]
+fn clear_stale_service_worker() {
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let dir = std::path::Path::new(&local)
+            .join("app.harbor.desktop")
+            .join("EBWebView")
+            .join("Default")
+            .join("Service Worker");
+        if dir.exists() {
+            if let Err(e) = std::fs::remove_dir_all(&dir) {
+                eprintln!("[harbor] could not clear the old service worker: {}", e);
+            }
+        }
+    }
+}
+
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    clear_stale_service_worker();
     #[cfg(target_os = "linux")]
     mpv_render_linux::enforce_nvidia_x11();
     let _ = rustls::crypto::ring::default_provider().install_default();
