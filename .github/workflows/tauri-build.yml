@@ -62,6 +62,8 @@ jobs:
 
       # libmpv-2.dll (the player) and mpv.exe (thumbnails, recordings), both pinned by checksum.
       - name: Fetch libmpv and mpv
+        # bash stops at the first failure (PowerShell carried on past a failed libmpv download).
+        shell: bash
         run: |
           pnpm run setup:libmpv
           pnpm run setup:mpv
