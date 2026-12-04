@@ -54,6 +54,13 @@ Each release lists the installer's SHA-256, so you can check the file you downlo
 
 للتحديث حمّل المثبّت الأحدث وشغّله، يستبدل النسخة القديمة ويحتفظ بإعداداتك.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/). Releases are signed once this is set up; until then
+the installer is unsigned. Who builds, reviews and approves releases, and Harbor's privacy policy:
+[CODE_SIGNING_POLICY.md](./CODE_SIGNING_POLICY.md).
+
 ## Development
 
 Needs Node.js 22, pnpm 9, Rust (stable, `x86_64-pc-windows-msvc`) and 7-Zip on Windows.
@@ -94,7 +101,8 @@ pnpm build && pnpm run test:desktop         # every screen and Settings section,
 
 Run **tauri-build** from the Actions tab on `main`. It builds the installer on Windows, installs,
 updates and uninstalls it to check it, and publishes it as the latest release. A build of any other
-branch is published as a pre-release.
+branch is published as a pre-release. Once SignPath is set up ([`.signpath/README.md`](.signpath/README.md)),
+each build waits for its signing request to be approved on SignPath and publishes the signed installer.
 
 ## Credits
 

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SignPath artifact configuration for the Windows installer (paste it into the SignPath project).
+     The GitHub artifact is a zip holding harbor-windows-setup.exe; only that file is signed, and only
+     when its version details name Harbor App and the version the workflow passes in. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="harbor-windows-setup.exe" product-name="Harbor App" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

@@ -28,6 +28,9 @@ jobs:
     timeout-minutes: 120
     env:
       TARGET: x86_64-pc-windows-msvc
+    outputs:
+      version: ${{ steps.installer.outputs.version }}
+      artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
 
     steps:
       - uses: actions/checkout@v7
@@ -157,34 +160,117 @@ jobs:
           Write-Host "uninstall: Harbor's mpv.exe stopped and removed, the other one left running"
           Stop-Process -Id $foreign.Id -Force -ErrorAction SilentlyContinue
 
+      # Handed to the release job below as a zip holding harbor-windows-setup.exe (the form SignPath
+      # signs), so waiting for a signing approval doesn't hold a Windows runner.
+      - name: Keep the installer for the release job
+        id: unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: harbor-windows-setup
+          path: harbor-windows-setup.exe
+          # The installer is already compressed.
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
+  release:
+    name: Sign and publish
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      # SignPath reads the build's details and downloads the installer artifact.
+      actions: read
+    env:
+      # The installer is signed through SignPath Foundation once its token and organization are set
+      # (see .signpath/README.md); until then it's published unsigned, as before.
+      SIGNPATH_READY: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: harbor-windows-setup
+          path: unsigned
+
+      - name: Sign the installer (SignPath)
+        id: signpath
+        if: env.SIGNPATH_READY == 'true'
+        uses: SignPath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'harbor' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ needs.windows.outputs.artifact-id }}
+          parameters: |
+            version: "${{ needs.windows.outputs.version }}"
+          # Every release is approved by hand on SignPath; this is how long the build waits for it.
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+
+      - name: Pick the installer to publish
+        id: installer
+        shell: bash
+        run: |
+          if [ "$SIGNPATH_READY" = "true" ]; then
+            cp signed/harbor-windows-setup.exe harbor-windows-setup.exe
+            # A signed PE file has a certificate table (data directory 4); fail rather than publish
+            # an unsigned file as signed.
+            python3 - <<'PY'
+          import struct
+          d = open("harbor-windows-setup.exe", "rb").read()
+          pe = struct.unpack_from("<I", d, 0x3C)[0]
+          magic = struct.unpack_from("<H", d, pe + 24)[0]
+          dirs = pe + 24 + (96 if magic == 0x10B else 112)
+          size = struct.unpack_from("<I", d, dirs + 4 * 8 + 4)[0]
+          assert size > 0, "the installer SignPath returned has no signature"
+          print(f"signature table: {size} bytes")
+          PY
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            cp unsigned/harbor-windows-setup.exe harbor-windows-setup.exe
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+          ls -la harbor-windows-setup.exe
+          echo "sha256=$(sha256sum harbor-windows-setup.exe | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Write the release notes
+        shell: bash
+        env:
+          SIGNED: ${{ steps.installer.outputs.signed }}
+          SHA256: ${{ steps.installer.outputs.sha256 }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          if [ "$SIGNED" = "true" ]; then
+            SMARTSCREEN='The installer is code-signed. Until enough people have downloaded a new release, Windows SmartScreen may still ask: choose "More info", then "Run anyway".'
+          else
+            SMARTSCREEN='Windows SmartScreen may warn because the installer isn'"'"'t code-signed: choose "More info", then "Run anyway".'
+          fi
+          cat > release-notes.md <<NOTES
+          Harbor App for Windows, built from \`${REF_NAME}\` @ ${SHA}: Harbor App 1.1.0's
+          features (the Android app is at Sultan-it-1/Harbor-App) with the desktop player (mpv) and
+          desktop downloads.
+
+          Download **harbor-windows-setup.exe** below and run it. It installs for your user only (no
+          administrator needed). ${SMARTSCREEN}
+
+          SHA-256: \`${SHA256}\`
+
+          [Code signing policy](${REPO_URL}/blob/main/CODE_SIGNING_POLICY.md)
+          NOTES
+          cat release-notes.md
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: windows-v${{ steps.installer.outputs.version }}-${{ github.run_number }}
-          name: Harbor App for Windows ${{ steps.installer.outputs.version }} (build ${{ github.run_number }})
+          tag_name: windows-v${{ needs.windows.outputs.version }}-${{ github.run_number }}
+          name: Harbor App for Windows ${{ needs.windows.outputs.version }} (build ${{ github.run_number }})
           target_commitish: ${{ github.sha }}
           # Only a build of main becomes the latest release (the README's download link); a build of
           # any other branch is published as a pre-release.
           make_latest: ${{ github.ref == 'refs/heads/main' && 'true' || 'false' }}
           prerelease: ${{ github.ref != 'refs/heads/main' }}
           files: harbor-windows-setup.exe
-          body: |
-            Harbor App for Windows, built from `${{ github.ref_name }}` @ ${{ github.sha }}: Harbor App 1.1.0's
-            features (the Android app is at Sultan-it-1/Harbor-App) with the desktop player (mpv) and
-            desktop downloads.
-
-            Download **harbor-windows-setup.exe** below and run it. It installs for your user only (no
-            administrator needed). Windows SmartScreen may warn because the installer isn't code-signed:
-            choose "More info", then "Run anyway".
-
-            SHA-256: `${{ steps.installer.outputs.sha256 }}`
-
-      # The installer itself (not a zip): it downloads as the .exe.
-      - uses: actions/upload-artifact@v7
-        with:
-          path: ${{ steps.installer.outputs.path }}
-          archive: false
-          retention-days: 3
-          if-no-files-found: error
-        # The release above is the real download; a full artifact quota must not fail the build.
-        continue-on-error: true
+          body_path: release-notes.md
