@@ -151,6 +151,28 @@ jobs:
           if ($foreign.HasExited) { throw "updating stopped an mpv.exe outside the install folder" }
           Write-Host "update: Harbor's mpv.exe stopped, the other one left running"
 
+          # The in-app update (src-tauri/src/app_update.rs) runs the installer the way Tauri's own
+          # updater did, while Harbor is open: /P (passive: a progress bar, no questions; it closes
+          # Harbor), /R (start Harbor again when done), /UPDATE.
+          $main = ($entry.DisplayIcon -replace '"', '').Split(',')[0]
+          if (-not $main -or -not (Test-Path $main)) { throw "the app's exe ($main) is not installed" }
+          $name = [IO.Path]::GetFileNameWithoutExtension($main)
+          $before = Start-Process -FilePath $main -PassThru
+          Start-Sleep -Seconds 10
+          if ($before.HasExited) { throw "$main did not stay running for the check" }
+          Run-Setup $setup @('/P', '/R', '/UPDATE')
+          Start-Sleep -Seconds 8
+          if (-not $before.HasExited) { throw "the passive update left the old Harbor running" }
+          $after = Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $before.Id }
+          if ($after) {
+            Write-Host "passive update: Harbor closed, updated and started again"
+            $after | Stop-Process -Force
+            Start-Sleep -Seconds 2
+          } else {
+            # Starting it again goes through the desktop's shell, which a build machine may not have.
+            Write-Host "::warning::the passive update closed Harbor and installed, but didn't start it again here"
+          }
+
           $own = Start-Mpv "$dir\mpv.exe"
           Start-Sleep -Seconds 3
           if ($own.HasExited) { throw "mpv.exe did not stay running for the check" }
