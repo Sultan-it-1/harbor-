@@ -1,5 +1,9 @@
 !include LogicLib.nsh
 
+; The installer's file details (Properties, Details tab). Tauri fills in the product name, version
+; and copyright from tauri.conf.json but leaves the company out.
+VIAddVersionKey "CompanyName" "Harbor"
+
 ; Stops Harbor's own helper programs that are still running from the install folder, so their
 ; files can be replaced (update) or removed (uninstall). The app is closed first (the same check
 ; the installer runs right after this hook, so it then finds nothing to close): closed that way,
