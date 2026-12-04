@@ -93,44 +93,6 @@ jobs:
       - name: Build the app and its installer
         run: pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis
 
-      # TRIAL (this branch only, reverted after the test): the same app packed several ways, to see
-      # which installer an antivirus engine's static check (Trapmine on VirusTotal) passes.
-      - name: Build trial installers
-        if: github.ref != 'refs/heads/main'
-        shell: bash
-        run: |
-          set -u
-          mkdir -p trial
-          out=src-tauri/target/x86_64-pc-windows-msvc/release/bundle
-          cp "$(ls $out/nsis/*.exe | head -1)" trial/harbor-lzma.exe
-          # Each variant's settings in a file (JSON on the command line loses its quotes on Windows).
-          variant() { # name, bundle type, config JSON
-            echo "$3" > "trial-$1.json"
-            rm -rf "$out/$2"
-            pnpm tauri bundle --ci --target x86_64-pc-windows-msvc --bundles "$2" --config "$(pwd -W)/trial-$1.json" \
-              && cp "$(ls $out/$2/*.$([ "$2" = msi ] && echo msi || echo exe) | head -1)" "trial/harbor-$1.$([ "$2" = msi ] && echo msi || echo exe)" \
-              || echo "::warning::trial $1 failed"
-          }
-          variant zlib nsis '{"bundle":{"windows":{"nsis":{"compression":"zlib"}}}}'
-          variant bzip2 nsis '{"bundle":{"windows":{"nsis":{"compression":"bzip2"}}}}'
-          variant none nsis '{"bundle":{"windows":{"nsis":{"compression":"none"}}}}'
-          variant permachine nsis '{"bundle":{"windows":{"nsis":{"installMode":"perMachine"}}}}'
-          variant msi msi '{}'
-          # The real build's NSIS installer goes back where the next steps look for it.
-          rm -rf "$out/nsis"
-          pnpm tauri bundle --ci --target x86_64-pc-windows-msvc --bundles nsis
-          ls -la trial
-          sha256sum trial/*
-
-      - name: Upload trial installers
-        if: github.ref != 'refs/heads/main'
-        uses: actions/upload-artifact@v7
-        with:
-          name: trial-installers
-          path: trial/
-          compression-level: 0
-          retention-days: 3
-
       - name: Find the installer
         id: installer
         shell: bash
@@ -196,7 +158,6 @@ jobs:
           Stop-Process -Id $foreign.Id -Force -ErrorAction SilentlyContinue
 
       - name: Publish release
-        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: windows-v${{ steps.installer.outputs.version }}-${{ github.run_number }}
