@@ -9,10 +9,7 @@ import {
   useUpdate,
 } from "@/lib/updater/use-update";
 import { t } from "@/lib/i18n/translate";
-
-function mb(bytes: number): string {
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
+import { megabytes as mb, updateErrorText } from "./update-text";
 
 export function UpdateCard() {
   const u = useUpdate();
@@ -43,14 +40,14 @@ export function UpdateCard() {
           <div className="flex min-w-0 flex-1 flex-col">
             <span className="text-[15px] font-semibold text-ink">
               {u.status === "downloaded"
-                ? "Update ready to install"
+                ? t("Update ready to install")
                 : u.status === "installing"
-                  ? "Installing update"
+                  ? t("Installing update")
                   : u.status === "downloading"
-                    ? "Downloading update"
+                    ? t("Downloading update")
                     : u.status === "error"
-                      ? "Update failed"
-                      : "Update available"}
+                      ? t("Update failed")
+                      : t("Update available")}
             </span>
             {u.version && (
               <span className="text-[12.5px] text-ink-subtle">Harbor {u.version}</span>
@@ -86,10 +83,10 @@ export function UpdateCard() {
             <div className="mt-1.5 flex items-center justify-between text-[11.5px] text-ink-subtle">
               <span>
                 {u.status === "downloaded"
-                  ? "Download complete"
+                  ? t("Download complete")
                   : determinate
-                    ? `${mb(u.downloadedBytes)} of ${mb(u.totalBytes)}`
-                    : "Fetching the latest build"}
+                    ? t("{done} of {total}", { done: mb(u.downloadedBytes), total: mb(u.totalBytes) })
+                    : t("Fetching the latest build")}
               </span>
               {u.status === "downloading" && determinate && <span>{pct}%</span>}
             </div>
@@ -98,7 +95,7 @@ export function UpdateCard() {
 
         {u.status === "error" && (
           <div className="mx-5 mb-1 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-3 text-[12.5px] leading-relaxed text-ink-muted">
-            {u.error ?? "Something went wrong reaching the update server."}
+            {updateErrorText(u)}
           </div>
         )}
 

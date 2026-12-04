@@ -10,6 +10,8 @@ export default defineConfig({
   clearScreen: false,
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
+    // The release workflow's run number (its releases are tagged windows-v<version>-<number>).
+    __APP_BUILD__: JSON.stringify(parseInt(process.env.HARBOR_BUILD ?? "", 10) || 0),
     __IS_BETA_BUILD__: JSON.stringify(process.env.HARBOR_CHANNEL !== "stable"),
   },
   server: {

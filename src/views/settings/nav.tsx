@@ -507,7 +507,7 @@ const SETTINGS_OPTIONS: SettingsOption[] = [
   { label: "Home hero shadow", section: "theme", anchorTitle: "Home hero shadow", keywords: ["hero shadow", "home hero", "hero gradient", "featured title", "darken hero", "backdrop shadow", "gradient overlay", "show artwork"] },
 
   // ADVANCED (AdvancedPanel)
-  { label: "Updates & rollback", section: "advanced", anchorTitle: "Updates", keywords: ["updates", "version", "check for updates", "beta updates", "roll back", "rollback", "downgrade", "previous version"] },
+  { label: "Updates", section: "advanced", anchorTitle: "Updates", keywords: ["updates", "update", "version", "check for updates", "new version", "github", "releases"] },
   { label: "Backup & restore", section: "advanced", anchorTitle: "Backup & restore", keywords: ["backup", "restore", "export", "import", "settings file"] },
   { label: "Privacy & tracker blocking", section: "advanced", anchorTitle: "Privacy", keywords: ["privacy", "block ads", "trackers", "analytics", "telemetry", "ad blocker"] },
   { label: "System tray & window behavior", section: "advanced", anchorTitle: "System tray", keywords: ["system tray", "close to tray", "minimize", "always on top", "pause when minimized", "pause when unfocused", "background"] },
@@ -551,9 +551,9 @@ const PHONE_HIDDEN_ANCHORS = new Set<string>([
   "Window title bar",
   "Harbor on your network",
 ]);
-// Sections this build doesn't draw: search must not offer them. The desktop updater has no
-// update server any more (UPDATES_AVAILABLE), so Advanced has no Updates section, and only the
-// desktop app serves Harbor to the network.
+// Sections this build doesn't draw: search must not offer them. Only the Windows app updates
+// itself (UPDATES_AVAILABLE: from the repository's releases), and only the desktop app serves
+// Harbor to the network.
 const IS_DESKTOP = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const UNAVAILABLE_ANCHORS = new Set<string>([
   ...(IS_DESKTOP && UPDATES_AVAILABLE ? [] : ["Updates"]),
@@ -776,7 +776,7 @@ export function SettingsNav({
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 pb-8">
-        {/* The Android app's updates, first thing on the Settings page. */}
+        {/* The app's updates (Android, Windows), first thing on the Settings page. */}
         {!query && <AppUpdateCard />}
         {matches && (
           <div className="flex flex-col gap-1">

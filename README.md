@@ -40,8 +40,11 @@ a desktop player and desktop downloads. The Android APK is published in that rep
 2. Run it. It installs for your Windows user only, so no administrator rights are needed.
 3. Windows SmartScreen may warn because the installer isn't code-signed: choose **More info**, then **Run anyway**.
 
-To update, download the newest installer and run it: it replaces the old version and keeps your
-settings. To remove Harbor, use Windows Settings → Apps.
+To update, open **Settings**: the **Updates** card at the top checks this repository's releases.
+**Update** downloads the new installer inside the app, checks it against the release's SHA-256 and
+installs it over the old version (your settings stay), then Harbor starts again. A build older than
+this card: download the newest installer and run it once. To remove Harbor, use Windows
+Settings → Apps.
 
 Each release lists the installer's SHA-256, so you can check the file you downloaded
 (`Get-FileHash harbor-windows-setup.exe` in PowerShell).
@@ -52,7 +55,10 @@ Each release lists the installer's SHA-256, so you can check the file you downlo
 2. شغّله. يتثبّت لمستخدم ويندوز الحالي فقط، وما يحتاج صلاحيات مسؤول.
 3. إذا طلع تحذير SmartScreen (لأن المثبّت غير موقّع): اضغط **More info** ثم **Run anyway**.
 
-للتحديث حمّل المثبّت الأحدث وشغّله، يستبدل النسخة القديمة ويحتفظ بإعداداتك.
+للتحديث افتح **الإعدادات**: بطاقة **التحديثات** فوق تفحص إصدارات هذا الريبو. زر **تحديث** ينزّل
+المثبّت الجديد داخل البرنامج، ويطابقه مع SHA-256 حق الإصدار، ويثبّته فوق النسخة القديمة (إعداداتك
+تبقى)، وبعدها يفتح Harbor من جديد. النسخ الأقدم اللي ما فيها البطاقة: حمّل المثبّت الأحدث وشغّله مرة
+وحدة.
 
 ## Code signing policy
 

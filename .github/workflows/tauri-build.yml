@@ -20,6 +20,8 @@ env:
   NODE_OPTIONS: --max-old-space-size=6144
   # The web UI's "beta" badge is off unless the channel says otherwise.
   HARBOR_CHANNEL: stable
+  # The build number the app knows itself by, so it can tell a newer release (in-app updates).
+  HARBOR_BUILD: ${{ github.run_number }}
 
 jobs:
   windows:

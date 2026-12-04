@@ -1265,6 +1265,24 @@ const settings: Record<string, string> = {
   "stremio:// links now open in the Stremio app. Harbor will only install when you trigger it from inside Harbor.":
     "تُفتح روابط ‎stremio://‎ الآن في تطبيق Stremio. ولن يثبّت Harbor إلا عندما تطلقه من داخل Harbor.",
   "Checking harbor.site for a newer build.": "يتحقّق من harbor.site بحثًا عن إصدار أحدث.",
+  "Checking GitHub for a newer build.": "يتحقّق من GitHub بحثًا عن إصدار أحدث.",
+  "Harbor looks for new versions on its GitHub releases page, downloads them, checks them against the release's checksum and installs them in place. Nothing installs until you choose to, and a dismissed update never nags you again.":
+    "يبحث Harbor عن الإصدارات الجديدة في صفحة إصداراته على GitHub، فينزّلها ويطابقها مع البصمة (checksum) المنشورة مع الإصدار ثم يثبّتها في مكانها. لا يُثبَّت شيء حتى تختار ذلك، ولن يزعجك تحديث تجاهلته مرة أخرى.",
+  "The download didn't match the release's checksum, so it wasn't installed. Try again.":
+    "الملف الذي نُزّل لا يطابق بصمة الإصدار، لذلك لم يُثبَّت. حاول مجددًا.",
+  "The update didn't finish downloading. Check your internet connection and try again.":
+    "لم يكتمل تنزيل التحديث. تحقّق من اتصالك بالإنترنت وحاول مجددًا.",
+  "Couldn't start the installer. Try again.": "تعذّر تشغيل المثبّت. حاول مجددًا.",
+  "Update ready to install": "التحديث جاهز للتثبيت",
+  "Installing update": "جارٍ تثبيت التحديث",
+  "Downloading update": "جارٍ تنزيل التحديث",
+  "Update failed": "فشل التحديث",
+  "Update available": "يتوفر تحديث",
+  "Download complete": "اكتمل التنزيل",
+  "{done} of {total}": "{done} من {total}",
+  "Fetching the latest build": "جارٍ جلب أحدث إصدار",
+  "Restart to update": "أعد التشغيل للتحديث",
+  "Releases on GitHub": "الإصدارات على GitHub",
   "Downloading {pct}%": "جارٍ التنزيل {pct}%",
   "Downloaded. Ready to install and restart.": "تم التنزيل. جاهز للتثبيت وإعادة التشغيل.",
   "Installing. Harbor will restart.": "جارٍ التثبيت. سيُعاد تشغيل Harbor.",

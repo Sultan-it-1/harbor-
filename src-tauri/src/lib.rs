@@ -1,4 +1,5 @@
 mod anime4k;
+mod app_update;
 mod browser;
 mod cast;
 mod cast_hls;
@@ -531,6 +532,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             harbor_flush_done,
             close_aux_windows,
+            app_update::app_update_download,
+            app_update::app_update_install,
             power::power_inhibit,
             harbor_set_webview_memory_low,
             harbor_set_webview_visible,

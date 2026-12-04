@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 declare const __APP_VERSION__: string;
+declare const __APP_BUILD__: number;
 declare const __IS_BETA_BUILD__: boolean;
 
 interface Window {
