@@ -160,7 +160,11 @@ jobs:
           $before = Start-Process -FilePath $main -PassThru
           Start-Sleep -Seconds 10
           if ($before.HasExited) { throw "$main did not stay running for the check" }
-          Run-Setup $setup @('/P', '/R', '/UPDATE')
+          # Waits for the installer alone: Start-Process -Wait would also wait for the Harbor it
+          # starts again, which keeps running.
+          $p = Start-Process -FilePath $setup -ArgumentList @('/P', '/R', '/UPDATE') -PassThru
+          if (-not $p.WaitForExit(300000)) { throw "the passive update didn't finish in 5 minutes" }
+          if ($p.ExitCode -ne 0) { throw "the passive update exited with $($p.ExitCode)" }
           Start-Sleep -Seconds 8
           if (-not $before.HasExited) { throw "the passive update left the old Harbor running" }
           $after = Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $before.Id }
