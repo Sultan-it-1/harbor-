@@ -423,6 +423,7 @@ pub fn run() {
 
     app_builder
         .setup(move |app| {
+            app_update::remove_old_download();
             #[cfg(any(windows, target_os = "linux"))]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;

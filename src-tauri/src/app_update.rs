@@ -26,6 +26,17 @@ fn installer_path() -> PathBuf {
     update_dir().join(INSTALLER)
 }
 
+/// The installer an update ran (or a download left unfinished) isn't needed once Harbor starts
+/// again. Done off the startup path; a file still in use stays until the next start.
+pub fn remove_old_download() {
+    let dir = update_dir();
+    if dir.exists() {
+        std::thread::spawn(move || {
+            let _ = std::fs::remove_dir_all(dir);
+        });
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadProgress {
